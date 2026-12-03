@@ -35,13 +35,13 @@ def recomendar_hardware(
     inventario_texto = "INVENTARIO REAL Y AUDITADO (Rematazo.pe):\n"
     for _, row in df_inventario.iterrows():
         id_p = row.get("id_producto", "N/A")
-        nombre = row.get("nombre", "N/A")
+        codigo = row.get("codigo", "N/A")
+        nombre = row.get("producto", row.get("nombre", "N/A"))
         cat = row.get("categoria", "N/A")
-        marca = row.get("marca", "N/A")
         precio = row.get("precio_soles", 0.0)
-        stock_sede = row.get(sede, row.get("stock_actual", 0))
+        stock_sede = row.get("stock", row.get(sede, 0))
         inventario_texto += (
-            f"- ID: {id_p} | Categoría: {cat} | Marca: {marca} | Producto: {nombre} | "
+            f"- ID: {id_p} | Código: {codigo} | Categoría: {cat} | Producto: {nombre} | "
             f"Precio: S/ {precio:.2f} | Stock en {sede}: {stock_sede} un.\n"
         )
 
