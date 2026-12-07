@@ -19,7 +19,7 @@ def filtrar_productos_por_presupuesto_y_sede(
     """
     Filtra productos realizando INNER JOIN entre productos, categorias, inventario_sede y sedes.
     Usa parámetros SQL (?) y devuelve las columnas requeridas:
-    id_producto, codigo, producto, categoria, precio_soles, imagen_url, producto_url, sede, stock, punto_reposicion.
+    id_producto, codigo, producto, categoria, precio_soles, producto_url, sede, stock, punto_reposicion.
     """
     _asegurar_db()
     conn = sqlite3.connect(DB_PATH)
@@ -32,7 +32,6 @@ def filtrar_productos_por_presupuesto_y_sede(
             p.nombre AS producto,
             c.nombre AS categoria,
             p.precio_soles,
-            p.imagen_url,
             p.producto_url,
             s.nombre AS sede,
             i.stock,
@@ -41,7 +40,7 @@ def filtrar_productos_por_presupuesto_y_sede(
         INNER JOIN categorias c ON p.id_categoria = c.id_categoria
         INNER JOIN inventario_sede i ON p.id_producto = i.id_producto
         INNER JOIN sedes s ON i.id_sede = s.id_sede
-        WHERE p.activo = 1
+        WHERE p.activo = 1 AND p.precio_soles > 0 AND p.precio_soles < 99999 AND UPPER(p.nombre) NOT LIKE '%PC COMPLETA%'
     """
     params = []
     
@@ -50,13 +49,11 @@ def filtrar_productos_por_presupuesto_y_sede(
         params.append(float(presupuesto_max))
         
     if sede and sede.strip().lower() not in ["todas", "todos", ""]:
-        sede_clean = sede.strip().capitalize()
-        if sede_clean in ["Arequipa", "Lima", "Juliaca", "Tacna"]:
-            query += " AND s.nombre = ?"
-            params.append(sede_clean)
-        else:
-            query += " AND s.nombre = ?"
-            params.append(sede.strip())
+        sede_val = sede.strip()
+        if sede_val.lower() in ["arequipa", "lima", "juliaca", "tacna", "cusco", "chiclayo"]:
+            sede_val = sede_val.capitalize()
+        query += " AND s.nombre = ? AND i.stock > 0"
+        params.append(sede_val)
             
     if categoria and categoria.strip().lower() not in ["todas", "todos", ""]:
         query += " AND c.nombre = ?"
@@ -70,7 +67,7 @@ def filtrar_productos_por_presupuesto_y_sede(
         print(f"[DB Error] filtrar_productos_por_presupuesto_y_sede: {e}")
         df = pd.DataFrame(columns=[
             "id_producto", "codigo", "producto", "categoria", 
-            "precio_soles", "imagen_url", "producto_url", "sede", "stock", "punto_reposicion"
+            "precio_soles", "producto_url", "sede", "stock", "punto_reposicion"
         ])
     finally:
         conn.close()
@@ -210,6 +207,81 @@ def registrar_cotizacion_o_reserva(
     finally:
         conn.close()
 
+def registrar_lote_cotizacion_o_reserva(
+    items: list, 
+    sede: str, 
+    tipo_operacion: str = "Reserva", 
+    cliente: str = "Cliente General"
+) -> tuple[bool, str]:
+    """
+    Registra múltiples ítems del carrito en la tabla movimientos dentro de una sola transacción atómica,
+    actualizando el stock si es 'Reserva' o 'Salida'.
+    """
+    if not items:
+        return (False, "El carrito de proforma está vacío.")
+        
+    _asegurar_db()
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON;")
+    
+    try:
+        with conn:
+            cursor = conn.cursor()
+            
+            # Buscar id_sede
+            cursor.execute("SELECT id_sede FROM sedes WHERE nombre = ?;", (str(sede),))
+            row_sede = cursor.fetchone()
+            if not row_sede:
+                return (False, f"Sede no encontrada: {sede}")
+            id_sede = row_sede[0]
+            
+            tipo_op_clean = str(tipo_operacion).strip().capitalize()
+            if tipo_op_clean in ['Cotización proforma', 'Cotizacion']:
+                tipo_op_clean = 'Cotizacion'
+            elif tipo_op_clean not in ['Entrada', 'Salida', 'Reserva', 'Cotizacion']:
+                tipo_op_clean = 'Reserva'
+                
+            fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            
+            for item in items:
+                id_prod = item.get("id_producto")
+                qty = int(item.get("cantidad", 1))
+                if qty <= 0:
+                    raise ValueError(f"Cantidad inválida para producto {item.get('codigo')}")
+                    
+                # Verificar stock si es reserva o salida
+                if tipo_op_clean in ['Salida', 'Reserva']:
+                    cursor.execute("""
+                    UPDATE inventario_sede 
+                    SET stock = stock - ? 
+                    WHERE id_producto = ? AND id_sede = ? AND stock >= ?;
+                    """, (qty, id_prod, id_sede, qty))
+                    
+                    if cursor.rowcount != 1:
+                        raise ValueError(f"Stock insuficiente en la sede {sede} para el producto {item.get('codigo')} - {item.get('producto')}")
+                elif tipo_op_clean == 'Entrada':
+                    cursor.execute("""
+                    UPDATE inventario_sede 
+                    SET stock = stock + ? 
+                    WHERE id_producto = ? AND id_sede = ?;
+                    """, (qty, id_prod, id_sede))
+                    if cursor.rowcount == 0:
+                        cursor.execute("""
+                        INSERT INTO inventario_sede (id_producto, id_sede, stock, punto_reposicion)
+                        VALUES (?, ?, ?, 2);
+                        """, (id_prod, id_sede, qty))
+                        
+                cursor.execute("""
+                INSERT INTO movimientos (id_producto, id_sede, fecha, tipo, cantidad, cliente)
+                VALUES (?, ?, ?, ?, ?, ?);
+                """, (id_prod, id_sede, fecha_actual, tipo_op_clean, qty, str(cliente)))
+                
+        return (True, f"¡Solicitud registrada exitosamente para {cliente} ({len(items)} ítems)!")
+    except Exception as e:
+        return (False, f"Error en transacción de lote: {e}")
+    finally:
+        conn.close()
+
 def obtener_historial_movimientos() -> pd.DataFrame:
     """
     Consulta INNER JOIN entre movimientos, productos y sedes ordenado por m.id_movimiento DESC.
@@ -314,3 +386,101 @@ def sincronizar_con_web() -> dict:
     Invoca sincronizar_catalogo() de database.etl_rematazo para actualizar precios, imágenes y nuevos productos desde rematazo.pe.
     """
     return sincronizar_catalogo(DB_PATH)
+
+def registrar_movimientos_lote(
+    items: list, 
+    tipo_solicitud: str = "Reserva", 
+    sede_nombre: str = "Arequipa", 
+    cliente: str = "Cliente General"
+) -> tuple[bool, str]:
+    """
+    Recibe una lista de diccionarios (codigo, cantidad, precio_soles, [sede]), abre una sola conexión SQLite
+    y registra todos los ítems en la tabla movimientos dentro de una única transacción.
+    Soporta carritos multisede: cada ítem puede especificar su propia 'sede' (si no, usa sede_nombre).
+    Descuenta stock en inventario_sede solo si tipo_solicitud == 'Reserva' y valida stock suficiente.
+    Si es 'Cotización', solo registra el movimiento sin descontar stock.
+    Devuelve un mensaje detallando las sedes involucradas si hay más de una.
+    """
+    if not items:
+        return (False, "La lista de ítems está vacía.")
+        
+    _asegurar_db()
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON;")
+    
+    sedes_involucradas = set()
+    
+    try:
+        with conn:
+            cursor = conn.cursor()
+            
+            # Normalizar tipo_solicitud
+            tipo_op_clean = str(tipo_solicitud).strip().capitalize()
+            if tipo_op_clean in ['Cotización proforma', 'Cotizacion', 'Cotización']:
+                tipo_op_clean = 'Cotizacion'
+            elif tipo_op_clean not in ['Entrada', 'Salida', 'Reserva', 'Cotizacion']:
+                tipo_op_clean = 'Reserva'
+                
+            fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            
+            for item in items:
+                codigo = item.get("codigo")
+                if not codigo:
+                    raise ValueError("Cada ítem debe incluir el campo 'codigo'.")
+                    
+                qty = int(item.get("cantidad", 1))
+                if qty <= 0:
+                    raise ValueError(f"Cantidad inválida para el producto con código {codigo}")
+                    
+                # Determinar sede del ítem (respaldo sede_nombre)
+                item_sede = item.get("sede", sede_nombre)
+                if not item_sede or str(item_sede).strip() == "":
+                    item_sede = sede_nombre
+                
+                sede_val = str(item_sede).strip()
+                if sede_val.lower() in ["arequipa", "lima", "juliaca", "tacna", "cusco", "chiclayo"]:
+                    sede_val = sede_val.capitalize()
+                
+                sedes_involucradas.add(sede_val)
+                
+                # Buscar id_sede
+                cursor.execute("SELECT id_sede FROM sedes WHERE nombre = ?;", (sede_val,))
+                row_sede = cursor.fetchone()
+                if not row_sede:
+                    raise ValueError(f"Sede no encontrada: {sede_val}")
+                id_sede = row_sede[0]
+                
+                # Buscar id_producto por código
+                cursor.execute("SELECT id_producto FROM productos WHERE codigo = ?;", (str(codigo),))
+                row_prod = cursor.fetchone()
+                if not row_prod:
+                    raise ValueError(f"Producto con código {codigo} no encontrado en la base de datos.")
+                id_prod = row_prod[0]
+                
+                # Descontar stock solo si tipo_solicitud == 'Reserva'
+                if tipo_op_clean == 'Reserva':
+                    cursor.execute("""
+                    UPDATE inventario_sede 
+                    SET stock = stock - ? 
+                    WHERE id_producto = ? AND id_sede = ? AND stock >= ?;
+                    """, (qty, id_prod, id_sede, qty))
+                    
+                    if cursor.rowcount != 1:
+                        raise ValueError(f"Stock insuficiente en la sede {sede_val} para el producto {codigo}")
+                
+                # Registrar movimiento
+                cursor.execute("""
+                INSERT INTO movimientos (id_producto, id_sede, fecha, tipo, cantidad, cliente)
+                VALUES (?, ?, ?, ?, ?, ?);
+                """, (id_prod, id_sede, fecha_actual, tipo_op_clean, qty, str(cliente)))
+                
+        # Construir mensaje indicando sedes involucradas
+        lista_sedes_str = ", ".join(sorted(list(sedes_involucradas)))
+        msg_sede_info = f" (Sedes involucradas: {lista_sedes_str})" if len(sedes_involucradas) > 1 else f" (Sede: {list(sedes_involucradas)[0]})"
+        
+        return (True, f"Operación '{tipo_op_clean}' registrada exitosamente para {cliente} ({len(items)} ítems){msg_sede_info}.")
+    except Exception as e:
+        return (False, f"Error en transacción de movimientos por lote: {e}")
+    finally:
+        conn.close()
+

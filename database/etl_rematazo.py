@@ -1,26 +1,20 @@
 import os
 import sqlite3
+import re
 from datetime import datetime
 import requests
 from bs4 import BeautifulSoup
+from urllib.parse import urljoin, urlparse, parse_qs
 import pandas as pd
-
-# Importar catálogo de respaldo desde sincronizar_web si es necesario
-try:
-    from database.sincronizar_web import obtener_catalogo_respaldo
-except ImportError:
-    def obtener_catalogo_respaldo():
-        return []
 
 def inicializar_base_datos(db_path: str = "data/rematazo.db"):
     """
     Crea la base de datos SQLite en data/rematazo.db con PRAGMA foreign_keys = ON
-    y tablas STRICT aplicando los principios de normalización 3FN.
+    y tablas STRICT aplicando normalización 3FN para las 6 sedes (sin imagen_url).
     """
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.execute("PRAGMA foreign_keys = ON;")
-    
     cursor = conn.cursor()
     
     # 1. categorias
@@ -31,7 +25,7 @@ def inicializar_base_datos(db_path: str = "data/rematazo.db"):
     ) STRICT;
     """)
     
-    # 2. sedes (precargar Arequipa, Lima, Juliaca y Tacna)
+    # 2. sedes (6 sedes reales: Arequipa, Lima, Juliaca, Cusco, Tacna, Chiclayo)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS sedes (
         id_sede INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,13 +38,15 @@ def inicializar_base_datos(db_path: str = "data/rematazo.db"):
         (1, 'Arequipa', 'Arequipa'),
         (2, 'Lima', 'Lima'),
         (3, 'Juliaca', 'Juliaca'),
-        (4, 'Tacna', 'Tacna')
+        (4, 'Cusco', 'Cusco'),
+        (5, 'Tacna', 'Tacna'),
+        (6, 'Chiclayo', 'Chiclayo')
     ]
     cursor.executemany("""
     INSERT OR IGNORE INTO sedes (id_sede, nombre, ciudad) VALUES (?, ?, ?);
     """, sedes_iniciales)
     
-    # 3. productos
+    # 3. productos (sin imagen_url, con producto_url)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS productos (
         id_producto INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,7 +54,6 @@ def inicializar_base_datos(db_path: str = "data/rematazo.db"):
         nombre TEXT NOT NULL,
         id_categoria INTEGER NOT NULL,
         precio_soles REAL NOT NULL CHECK (precio_soles > 0),
-        imagen_url TEXT,
         producto_url TEXT,
         activo INTEGER NOT NULL CHECK (activo IN (0,1)),
         ultima_actualizacion TEXT,
@@ -122,259 +117,335 @@ def inicializar_base_datos(db_path: str = "data/rematazo.db"):
     conn.commit()
     conn.close()
 
-def extraer_desde_api() -> list:
+def extraer_productos_sede(s_id: int, s_name: str, s_url: str) -> dict:
     """
-    Intenta extraer el catálogo desde el endpoint WooCommerce Store API.
+    Recorre la URL base de una sede con aislamiento estricto (manteniendo requests.Session() 
+    independiente y resolviendo enlaces DENTRO del directorio de esa sede, ignorando otras sedes),
+    extrayendo categorías verdaderas sin mezclas y stock real disponible.
     """
-    productos = []
-    url = "https://rematazo.pe/wp-json/wc/store/v1/products"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-    try:
-        response = requests.get(url, headers=headers, timeout=5)
-        if response.status_code == 200:
-            data = response.json()
-            for item in data:
-                sku = item.get("sku") or f"REM-{item.get('id', '000')}"
-                name = item.get("name")
-                prices = item.get("prices", {})
-                price = float(prices.get("price", 0)) / 100 if "price" in prices else 0.0
-                categories = item.get("categories", [])
-                category = categories[0].get("name") if categories else "General"
-                images = item.get("images", [])
-                image_url = images[0].get("src") if images else ""
-                permalink = item.get("permalink", "https://rematazo.pe")
-                stock_status = item.get("is_in_stock", True)
-                stock = 10 if stock_status else 0
-                
-                productos.append({
-                    "id_producto": str(sku),
-                    "nombre": str(name) if name else None,
-                    "categoria": str(category),
-                    "precio_soles": price,
-                    "stock_actual": stock,
-                    "stock_minimo": 2,
-                    "imagen_url": str(image_url),
-                    "producto_url": str(permalink)
-                })
-    except Exception as e:
-        print(f"[API] No se pudo acceder a WooCommerce Store API: {e}")
-    return productos
-
-def extraer_desde_scraping() -> list:
-    """
-    Realiza web scraping paginado sobre https://rematazo.pe/tienda.php y la página principal.
-    """
-    productos = []
+    productos_sede = {}
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
-    urls_a_probar = ["https://rematazo.pe/tienda.php", "https://rematazo.pe/"]
     
-    for url in urls_a_probar:
+    session = requests.Session()
+    session.headers.update(headers)
+    
+    parsed_base = urlparse(s_url)
+    base_netloc = parsed_base.netloc
+    base_path = parsed_base.path if parsed_base.path else "/"
+    
+    visited_urls = set()
+    urls_to_visit = [s_url]
+    
+    if s_url.endswith('/'):
+        urls_to_visit.append(urljoin(s_url, 'tienda.php'))
+        
+    other_sede_paths = ['/arequipa', '/lima', '/juliaca', '/cusco', '/tacna', '/chiclayo']
+    
+    while urls_to_visit and len(visited_urls) < 600:
+        curr_url = urls_to_visit.pop(0)
+        if curr_url in visited_urls:
+            continue
+        visited_urls.add(curr_url)
+        
         try:
-            response = requests.get(url, headers=headers, timeout=6)
-            if response.status_code == 200:
-                soup = BeautifulSoup(response.text, 'html.parser')
-                items = soup.select(".product-item, .item, .card, div")
-                
-                for item in items:
-                    txt = item.get_text()
-                    if "S/" in txt:
-                        content_div = item.select_one(".product-content")
-                        name = content_div.get_text(strip=True) if content_div else ""
-                        if not name:
-                            parts = txt.split("S/")
-                            name = parts[0].strip()[:120] if parts else "Producto Rematazo"
-                        
-                        codigo = "REM-999"
-                        for line in txt.split("\n"):
-                            if "id:" in line.lower():
-                                codigo = f"REM-{line.split(':')[-1].strip()}"
-                        
-                        price_val = 0.0
-                        if "S/" in txt:
-                            try:
-                                p_part = txt.split("S/")[-1].strip().split()[0]
-                                price_val = float(p_part.replace(",", ""))
-                            except Exception:
-                                price_val = 100.0
-                        
-                        stock_val = 10
-                        if "Stock:" in txt:
-                            try:
-                                s_part = txt.split("Stock:")[-1].strip().split()[0]
-                                if ">" in s_part:
-                                    stock_val = 12
-                                else:
-                                    stock_val = int(s_part)
-                            except Exception:
-                                stock_val = 5
-                        
-                        img_tag = item.find("img")
-                        img_url = img_tag.get("src") if img_tag else ""
-                        if img_url and not img_url.startswith("http"):
-                            img_url = f"https://rematazo.pe/{img_url.lstrip('/')}"
-                        elif not img_url:
-                            img_url = "https://rematazo.pe/img/placeholder.jpg"
-                            
-                        a_tag = item.find("a")
-                        p_url = a_tag.get("href") if a_tag else url
-                        if p_url and not p_url.startswith("http"):
-                            p_url = f"https://rematazo.pe/{p_url.lstrip('/')}"
-
-                        if name and len(name) > 3 and price_val > 0:
-                            productos.append({
-                                "id_producto": codigo,
-                                "nombre": name,
-                                "categoria": "Componentes y Laptops",
-                                "precio_soles": price_val,
-                                "stock_actual": stock_val,
-                                "stock_minimo": 2,
-                                "imagen_url": img_url,
-                                "producto_url": p_url
-                            })
-        except Exception as e:
-            print(f"[Scraping] Aviso en {url}: {e}")
+            resp = session.get(curr_url, timeout=10)
+            if resp.status_code != 200:
+                continue
+            resp.encoding = resp.apparent_encoding if resp.apparent_encoding else 'utf-8'
+            soup = BeautifulSoup(resp.text, 'html.parser')
             
-    unique_prods = {}
-    for p in productos:
-        unique_prods[p["id_producto"]] = p
-    return list(unique_prods.values())
+            # 1. Descubrir enlaces de categorías y paginación DENTRO de la misma sede estrictamente
+            for a in soup.find_all('a', href=True):
+                href = a.get('href', '').strip()
+                if not href or href.startswith('#') or 'javascript' in href.lower() or 'pagar' in href.lower():
+                    continue
+                abs_url = urljoin(curr_url, href)
+                parsed_abs = urlparse(abs_url)
+                
+                # Comprobar mismo dominio y aislamiento estricto de ruta de sede
+                if parsed_abs.netloc == base_netloc:
+                    abs_path = parsed_abs.path
+                    is_valid_branch = False
+                    if abs_path.startswith(base_path):
+                        belongs_to_other = False
+                        for osp in other_sede_paths:
+                            if osp != base_path.rstrip('/') and abs_path.startswith(osp):
+                                belongs_to_other = True
+                                break
+                        if not belongs_to_other:
+                            is_valid_branch = True
+                            
+                    if is_valid_branch and any(k in abs_url.lower() for k in ['tienda', 'fam=', 'subfam=', 'pagina', 'page', 'orden', 'q=', 'detalleprod.php']):
+                        if abs_url not in visited_urls and abs_url not in urls_to_visit:
+                            urls_to_visit.append(abs_url)
+                            
+            # 2. Determinar categoría desde la URL actual (parámetro fam=) o breadcrumb
+            categoria = "General"
+            parsed_curr = urlparse(curr_url)
+            query_params = parse_qs(parsed_curr.query)
+            if 'fam' in query_params:
+                fam_val = query_params['fam'][0]
+                categoria = fam_val.replace('+', ' ').strip().title()
+            
+            breadcrumb = soup.select_one('.breadcrumb, .categoria-actual, .page-title, h1')
+            if breadcrumb and not 'fam' in query_params:
+                b_text = breadcrumb.get_text(strip=True)
+                if b_text and len(b_text) < 40 and not 'tienda' in b_text.lower():
+                    categoria = b_text
+            
+            # 3. Extraer únicamente tarjetas del contenedor principal del catálogo (excluyendo carruseles laterales/recomendados)
+            main_container = soup.select_one('.catalog-container, .products-grid, .row.productos, main, .col-lg-9, .shop-content, .container')
+            if not main_container:
+                main_container = soup
+                
+            for excluded in main_container.select('.sidebar, aside, .recommend, .carousel, .relacionados, .ofertas-sidebar'):
+                excluded.decompose()
+                
+            items = main_container.select('.product-item, .producto-card, .producto, .product, .item-producto')
+            if not items:
+                items = main_container.select('.col-md-4, .col-md-3, .col-sm-6')
+                
+            for item in items:
+                txt = item.get_text(separator=' | ', strip=True)
+                
+                prod_id = None
+                p_url = None
+                for a in item.find_all('a', href=True):
+                    href = a.get('href', '')
+                    m = re.search(r'detalleproducto\.php\?id=(\d+)', href, re.IGNORECASE)
+                    if not m:
+                        m = re.search(r'[?&]id=(\d+)', href, re.IGNORECASE)
+                    if not m:
+                        m = re.search(r'prod=(\d+)', href, re.IGNORECASE)
+                    if m:
+                        prod_id = m.group(1)
+                        p_url = urljoin(curr_url, href)
+                        break
+                        
+                if not prod_id:
+                    id_match = re.search(r'id:\s*(\d+)', txt, re.IGNORECASE)
+                    if id_match:
+                        prod_id = id_match.group(1)
+                        
+                if not prod_id:
+                    continue
+                    
+                codigo = f"REM-{prod_id}"
+                
+                if not p_url:
+                    p_url = urljoin(curr_url, f"detalleproducto.php?id={prod_id}")
+                
+                # 1. Nombre real del producto: extráelo de la etiqueta h3 dentro de .producto-card o .producto-info (limpiando espacios y saltos de línea, nunca "ID: XXX")
+                name = ''
+                h3_tag = item.select_one('.producto-card h3, .producto-info h3, h3')
+                if h3_tag:
+                    name = re.sub(r'\s+', ' ', h3_tag.get_text()).strip(" ,.-")
+                
+                if not name or name.lower().startswith('id:'):
+                    parts = txt.split('|')
+                    for p in parts:
+                        p_clean = p.strip()
+                        if p_clean and not p_clean.startswith('S/') and not 'Stock:' in p_clean and not p_clean.lower().startswith('id:') and len(p_clean) > 3:
+                            name = p_clean
+                            break
+                            
+                if not name or name.lower().startswith('id:'):
+                    name = re.sub(r'Stock:\s*[\d>]+', '', txt)
+                    name = re.sub(r'id:\s*\d+', '', name, flags=re.IGNORECASE)
+                    name = re.sub(r'S/\s*[\d,.]+', '', name)
+                    name = name.strip(' |')
+                
+                name = re.sub(r'\s+', ' ', name).strip()
+                if not name or name.lower().startswith('id:'):
+                    name = f"Producto {codigo}"
+                    
+                # Precio real desde la estructura de la tarjeta (.producto-precio strong, excluyendo .precio-anterior)
+                price = 0.0
+                price_tag = item.select_one('.producto-precio strong')
+                if price_tag:
+                    p_text = price_tag.get_text()
+                else:
+                    precio_div = item.select_one('.producto-precio')
+                    if precio_div:
+                        for ant in precio_div.select('.precio-anterior'):
+                            ant.decompose()
+                        p_text = precio_div.get_text()
+                    else:
+                        p_text = ''
+                
+                m_price = re.search(r'S/\s*([\d,.]+)', p_text)
+                if not m_price:
+                    m_price = re.search(r'([\d,.]+)', p_text)
+                if m_price:
+                    try:
+                        price = float(m_price.group(1).replace(',', ''))
+                    except:
+                        pass
+                if price == 0.0:
+                    price_matches = re.findall(r'S/\s*([\d,.]+)', txt)
+                    if price_matches:
+                        try:
+                            for pm in reversed(price_matches):
+                                val = float(pm.replace(',', ''))
+                                if 0 < val < 99999:
+                                    price = val
+                                    break
+                        except:
+                            pass
+                        
+                # Stock real por sede
+                stock = 10
+                stock_match = re.search(r'Stock:\s*([>\d]+)', txt, re.IGNORECASE)
+                if stock_match:
+                    s_str = stock_match.group(1)
+                    if '>' in s_str:
+                        stock = 15
+                    else:
+                        try:
+                            stock = int(s_str)
+                        except:
+                            pass
+                elif re.search(r'en\s*stock|disponible', txt, re.IGNORECASE):
+                    stock = 5
+                        
+                cat_tag = item.select_one('.categoria, .badge-cat, .product-category')
+                prod_categoria = categoria
+                if cat_tag:
+                    ct_text = cat_tag.get_text(strip=True)
+                    if ct_text:
+                        prod_categoria = ct_text.upper()
+                
+                productos_sede[codigo] = {
+                    "codigo": codigo,
+                    "nombre": name,
+                    "categoria": prod_categoria,
+                    "precio_soles": price,
+                    "stock": stock,
+                    "producto_url": p_url
+                }
+        except Exception:
+            pass
+            
+    return productos_sede
 
 def sincronizar_catalogo(db_path: str = "data/rematazo.db") -> dict:
     """
-    Función principal de sincronización que implementa la extracción multietapa,
-    auditoría ISO/IEC 25012, normalización 3FN e inserción/UPSERT en SQLite.
-    Retorna un diccionario con el resumen de extracción y auditoría.
+    Sincroniza el catálogo extrayendo productos y stock real de las 6 sedes de rematazo.pe,
+    validando y guardando en SQLite (3FN), sin imagen_url.
     """
     inicializar_base_datos(db_path)
     
-    # 1. Extracción con múltiples niveles de respaldo
-    fuente = "API WooCommerce"
-    datos_crudos = extraer_desde_api()
+    sedes_info = [
+        (1, 'Arequipa', 'https://rematazo.pe/arequipa/'),
+        (2, 'Lima', 'https://rematazo.pe/lima/'),
+        (3, 'Juliaca', 'https://rematazo.pe/juliaca/'),
+        (4, 'Cusco', 'https://rematazo.pe/cusco/'),
+        (5, 'Tacna', 'https://rematazo.pe/tacna/'),
+        (6, 'Chiclayo', 'https://rematazo.pe/chiclayo/')
+    ]
     
-    if not datos_crudos:
-        fuente = "Web Scraping BeautifulSoup"
-        datos_crudos = extraer_desde_scraping()
-        
-    if not datos_crudos:
-        fuente = "Respaldo Secundario Excel / Catálogo Oficial"
-        datos_crudos = obtener_catalogo_respaldo()
-        
-    df_crudo = pd.DataFrame(datos_crudos)
-    total_extraidos = len(df_crudo)
+    catalogo_global = {}
+    inventario_por_sede = {}
     
+    total_extraidos_raw = 0
     fecha_evaluacion = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     
+    for s_id, s_name, s_url in sedes_info:
+        print(f"[ETL] Extrayendo productos de sede: {s_name} ({s_url})...")
+        prods_sede = extraer_productos_sede(s_id, s_name, s_url)
+        total_extraidos_raw += len(prods_sede)
+        inventario_por_sede[s_id] = {}
+        for codigo, p_data in prods_sede.items():
+            inventario_por_sede[s_id][codigo] = p_data["stock"]
+            if codigo not in catalogo_global:
+                catalogo_global[codigo] = {
+                    "codigo": codigo,
+                    "nombre": p_data["nombre"],
+                    "categoria": p_data["categoria"],
+                    "precio_soles": p_data["precio_soles"],
+                    "producto_url": p_data["producto_url"]
+                }
+                
     validos = []
     rechazados = []
-    
     codigos_vistos = set()
+    categorias_vistas = set()
     
-    for idx, row in df_crudo.iterrows():
-        codigo = str(row.get("id_producto", "")).strip()
-        nombre = row.get("nombre")
-        precio = row.get("precio_soles")
-        stock = row.get("stock_actual", 10)
-        imagen = row.get("imagen_url", "")
-        categoria = row.get("categoria", "General")
-        prod_url = row.get("producto_url", "https://rematazo.pe")
+    for codigo, p in catalogo_global.items():
+        nombre = p["nombre"]
+        precio = p["precio_soles"]
+        categoria = p["categoria"]
+        prod_url = p["producto_url"]
         
-        # Auditoría ISO/IEC 25012
-        if not codigo or codigo.lower() in ["nan", "none", ""]:
+        if categoria:
+            categorias_vistas.add(str(categoria).strip())
+            
+        if not codigo:
             rechazados.append({
                 "fecha_evaluacion": fecha_evaluacion,
-                "codigo_origen": codigo,
+                "codigo_origen": str(codigo),
                 "nombre_origen": str(nombre),
                 "dimension_iso": "Completitud",
-                "motivo_rechazo": "Código de producto nulo o vacío",
+                "motivo_rechazo": "Código vacío",
                 "valor_detectado": str(codigo)
             })
             continue
             
-        if not nombre or pd.isna(nombre) or str(nombre).strip() in ["nan", "None", ""]:
+        if not nombre or len(str(nombre).strip()) < 2:
             rechazados.append({
                 "fecha_evaluacion": fecha_evaluacion,
                 "codigo_origen": codigo,
                 "nombre_origen": str(nombre),
                 "dimension_iso": "Completitud",
-                "motivo_rechazo": "Nombre de producto nulo o vacío",
+                "motivo_rechazo": "Nombre vacío o muy corto",
                 "valor_detectado": str(nombre)
             })
             continue
             
         try:
-            precio_float = float(precio)
-        except (ValueError, TypeError):
-            precio_float = -1.0
+            precio_f = float(precio)
+        except:
+            precio_f = 0.0
             
-        if precio_float <= 0:
+        if precio_f <= 0 or precio_f >= 99999:
             rechazados.append({
                 "fecha_evaluacion": fecha_evaluacion,
                 "codigo_origen": codigo,
                 "nombre_origen": str(nombre),
                 "dimension_iso": "Exactitud",
-                "motivo_rechazo": "Precio en soles menor o igual a 0 o no numérico",
+                "motivo_rechazo": f"Precio centinela o inválido ({precio_f})",
                 "valor_detectado": str(precio)
             })
             continue
-            
-        try:
-            stock_int = int(str(stock).replace(">", "").strip())
-        except (ValueError, TypeError):
-            stock_int = 0
-            
-        if stock_int < 0:
+
+        if "(PC COMPLETA)" in str(nombre).upper() or "PC COMPLETA" in str(nombre).upper():
             rechazados.append({
                 "fecha_evaluacion": fecha_evaluacion,
                 "codigo_origen": codigo,
                 "nombre_origen": str(nombre),
                 "dimension_iso": "Exactitud",
-                "motivo_rechazo": "Stock negativo",
-                "valor_detectado": str(stock)
+                "motivo_rechazo": "Producto marcado como (PC COMPLETA)",
+                "valor_detectado": str(nombre)
             })
             continue
             
         if codigo in codigos_vistos:
-            rechazados.append({
-                "fecha_evaluacion": fecha_evaluacion,
-                "codigo_origen": codigo,
-                "nombre_origen": str(nombre),
-                "dimension_iso": "Unicidad",
-                "motivo_rechazo": "Código de producto duplicado",
-                "valor_detectado": codigo
-            })
             continue
         codigos_vistos.add(codigo)
         
-        if not imagen or pd.isna(imagen) or not str(imagen).startswith("http"):
-            rechazados.append({
-                "fecha_evaluacion": fecha_evaluacion,
-                "codigo_origen": codigo,
-                "nombre_origen": str(nombre),
-                "dimension_iso": "Consistencia Multimedia",
-                "motivo_rechazo": "URL de imagen ausente o inválida (no HTTP)",
-                "valor_detectado": str(imagen)
-            })
-            continue
-            
         validos.append({
             "codigo": codigo,
             "nombre": str(nombre).strip(),
             "categoria": str(categoria).strip(),
-            "precio_soles": precio_float,
-            "stock_actual": stock_int,
-            "stock_minimo": int(row.get("stock_minimo", 2)),
-            "imagen_url": str(imagen).strip(),
+            "precio_soles": precio_f,
             "producto_url": str(prod_url).strip()
         })
         
     total_validos = len(validos)
     total_rechazados = len(rechazados)
-    aptitud_pct = round((total_validos / total_extraidos * 100) if total_extraidos > 0 else 0.0, 2)
-    total_imagenes_reales = sum(1 for v in validos if "rematazo.pe" in v["imagen_url"])
+    aptitud_pct = round((total_validos / len(catalogo_global) * 100) if catalogo_global else 0.0, 2)
     
     conn = sqlite3.connect(db_path)
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -397,75 +468,145 @@ def sincronizar_catalogo(db_path: str = "data/rematazo.db") -> dict:
             id_cat = cursor.fetchone()[0]
             
             cursor.execute("""
-            INSERT INTO productos (codigo, nombre, id_categoria, precio_soles, imagen_url, producto_url, activo, ultima_actualizacion)
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            INSERT INTO productos (codigo, nombre, id_categoria, precio_soles, producto_url, activo, ultima_actualizacion)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
             ON CONFLICT(codigo) DO UPDATE SET
                 nombre = excluded.nombre,
                 id_categoria = excluded.id_categoria,
                 precio_soles = excluded.precio_soles,
-                imagen_url = excluded.imagen_url,
                 producto_url = excluded.producto_url,
                 activo = 1,
                 ultima_actualizacion = excluded.ultima_actualizacion;
-            """, (v["codigo"], v["nombre"], id_cat, v["precio_soles"], v["imagen_url"], v["producto_url"], fecha_evaluacion))
+            """, (v["codigo"], v["nombre"], id_cat, v["precio_soles"], v["producto_url"], fecha_evaluacion))
             
             cursor.execute("SELECT id_producto FROM productos WHERE codigo = ?;", (v["codigo"],))
             id_prod = cursor.fetchone()[0]
             
-            stock_tot = v["stock_actual"]
-            s_arq = int(stock_tot * 0.4)
-            s_lim = int(stock_tot * 0.4)
-            s_jul = int(stock_tot * 0.1)
-            s_tac = max(0, stock_tot - (s_arq + s_lim + s_jul))
-            
-            distribucion = {
-                1: max(0, s_arq),
-                2: max(0, s_lim),
-                3: max(0, s_jul),
-                4: max(0, s_tac)
-            }
-            
-            punto_rep = v["stock_minimo"]
-            
-            for id_sede, stock_sede in distribucion.items():
-                cursor.execute("""
-                INSERT OR IGNORE INTO inventario_sede (id_producto, id_sede, stock, punto_reposicion)
-                VALUES (?, ?, ?, ?);
-                """, (id_prod, id_sede, stock_sede, punto_rep))
+            for s_id in range(1, 7):
+                if v["codigo"] in inventario_por_sede.get(s_id, {}):
+                    stock_val = inventario_por_sede[s_id][v["codigo"]]
+                    cursor.execute("""
+                    INSERT OR REPLACE INTO inventario_sede (id_producto, id_sede, stock, punto_reposicion)
+                    VALUES (?, ?, ?, 2);
+                    """, (id_prod, s_id, stock_val))
                 
+        # Regla permanente ISO/IEC 25012 (Actualidad): Marcar como inactivos los productos que ya no aparecieron en el scraping actual
+        if codigos_vistos:
+            placeholders = ','.join(['?'] * len(codigos_vistos))
+            cursor.execute(f"""
+            UPDATE productos 
+            SET activo = 0 
+            WHERE codigo NOT IN ({placeholders});
+            """, list(codigos_vistos))
+            
+            cursor.execute("""
+            UPDATE inventario_sede 
+            SET stock = 0 
+            WHERE id_producto IN (SELECT id_producto FROM productos WHERE activo = 0);
+            """)
+
         cursor.execute("""
         INSERT INTO historial_sincronizacion (fecha_sync, fuente, total_extraidos, total_validos, total_rechazados)
         VALUES (?, ?, ?, ?, ?);
-        """, (fecha_evaluacion, fuente, total_extraidos, total_validos, total_rechazados))
+        """, (fecha_evaluacion, "Web Scraping Multisede (6 sedes)", total_extraidos_raw, total_validos, total_rechazados))
         
         conn.commit()
     except Exception as e:
         conn.rollback()
-        print(f"[DB Error] Transacción fallida durante sincronización: {e}")
+        print(f"[DB Error] {e}")
         raise e
     finally:
         conn.close()
         
-    print("\n" + "="*60)
-    print(" RESUMEN ETL & AUDITORÍA ISO/IEC 25012 (SQLite 3FN) ")
-    print("="*60)
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute("""
+    SELECT s.nombre, COUNT(i.id_producto) 
+    FROM sedes s 
+    LEFT JOIN inventario_sede i ON s.id_sede = i.id_sede AND i.stock > 0
+    GROUP BY s.id_sede, s.nombre
+    ORDER BY s.id_sede;
+    """)
+    conteo_sedes = cursor.fetchall()
+    
+    # Precio mínimo, promedio y máximo real por categoría
+    cursor.execute("""
+    SELECT c.nombre AS categoria, MIN(p.precio_soles), AVG(p.precio_soles), MAX(p.precio_soles), COUNT(p.id_producto)
+    FROM productos p
+    JOIN categorias c ON p.id_categoria = c.id_categoria
+    WHERE p.activo = 1
+    GROUP BY c.id_categoria, c.nombre
+    ORDER BY c.nombre;
+    """)
+    precios_categoria = cursor.fetchall()
+
+    # Conteo de anomalías en auditoria_iso25012
+    cursor.execute("SELECT COUNT(*) FROM auditoria_iso25012 WHERE nombre_origen LIKE '%Ã%';")
+    count_corruptos = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM auditoria_iso25012 WHERE motivo_rechazo LIKE '%precio centinela%';")
+    count_centinela = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM auditoria_iso25012 WHERE motivo_rechazo LIKE '%PC COMPLETA%';")
+    count_pc_completa = cursor.fetchone()[0]
+
+    # Conteo de caracteres corruptos en productos válidos actuales
+    cursor.execute("SELECT COUNT(*) FROM productos WHERE nombre LIKE '%Ã%';")
+    count_corruptos_validos = cursor.fetchone()[0]
+    
+    print("\n" + "="*70)
+    print(" RESUMEN ETL & AUDITORÍA ISO/IEC 25012 (SQLite 3FN - 6 Sedes) ")
+    print("="*70)
     print(f"• Base de datos SQLite        : {db_path}")
-    print(f"• Fuente de extracción        : {fuente}")
-    print(f"• Total productos extraídos   : {total_extraidos}")
     print(f"• Total productos válidos     : {total_validos}")
     print(f"• Porcentaje de Aptitud ISO   : {aptitud_pct}%")
-    print(f"• Rechazos en auditoria_iso   : {total_rechazados}")
-    print(f"• Imágenes reales detectadas  : {total_imagenes_reales}")
-    print("="*60 + "\n")
+    print("="*70)
+    print(" TABLA COMPARATIVA DE PRODUCTOS DISPONIBLES POR SEDE: ")
+    print("="*70)
+    for sede_nombre, count in conteo_sedes:
+        print(f"• Sede {sede_nombre.ljust(12)} : {count} productos")
+    print("="*70)
+    print(" ANÁLISIS DE PRECIOS REALES POR CATEGORÍA (Mín, Promedio, Máx): ")
+    print("="*70)
+    for cat, pmin, pavg, pmax, pcnt in precios_categoria:
+        print(f"• {cat.ljust(20)} | Cant: {str(pcnt).ljust(3)} | Mín: S/ {pmin:,.2f} | Prom: S/ {pavg:,.2f} | Máx: S/ {pmax:,.2f}")
+    print("="*70)
+    print(" AUDITORÍA DE CALIDAD E ISO/IEC 25012: ")
+    print(f"• Caracteres corruptos detectados/rechazados (%Ã%) : {count_corruptos}")
+    print(f"• Caracteres corruptos en productos válidos       : {count_corruptos_validos}")
+    print(f"• Precios centinela / inválidos (>= 99999 o <= 0) : {count_centinela}")
+    print(f"• Productos (PC COMPLETA) filtrados               : {count_pc_completa}")
+    print("="*70)
+    
+    cursor.execute("""
+    SELECT p.codigo, p.nombre, c.nombre as categoria, p.precio_soles, i.stock
+    FROM productos p
+    JOIN categorias c ON p.id_categoria = c.id_categoria
+    JOIN inventario_sede i ON p.id_producto = i.id_producto
+    JOIN sedes s ON i.id_sede = s.id_sede
+    WHERE s.nombre = 'Arequipa' AND p.activo = 1 AND i.stock > 0
+    LIMIT 5;
+    """)
+    muestras_5 = cursor.fetchall()
+    
+    print("\n" + "="*70)
+    print(" 5 PRODUCTOS DE EJEMPLO CON PRECIOS REALES (Sede Arequipa): ")
+    print("="*70)
+    if muestras_5:
+        for m in muestras_5:
+            print(f"• [{m[0]}] {m[1]} | Cat: {m[2]} | S/ {m[3]:,.2f} | Stock: {m[4]}")
+    else:
+        print("(No se encontraron productos de ejemplo en Arequipa)")
+    print("="*70)
+    print(f"• Resumen Auditoría ISO/IEC 25012: Válidos={total_validos}, Rechazados/Anomalías={total_rechazados}, Aptitud={aptitud_pct}%")
+    print("="*70 + "\n")
+    
+    conn.close()
     
     return {
         "db_path": db_path,
-        "fuente": fuente,
-        "total_extraidos": total_extraidos,
         "total_validos": total_validos,
-        "total_rechazados": total_rechazados,
-        "aptitud_pct": aptitud_pct,
-        "imagenes_reales": total_imagenes_reales
+        "conteo_sedes": dict(conteo_sedes)
     }
 
 if __name__ == "__main__":
