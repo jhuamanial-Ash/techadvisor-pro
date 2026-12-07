@@ -35,13 +35,13 @@ def recomendar_hardware(
     inventario_texto = "INVENTARIO REAL Y AUDITADO (Rematazo.pe):\n"
     for _, row in df_inventario.iterrows():
         id_p = row.get("id_producto", "N/A")
-        nombre = row.get("nombre", "N/A")
+        codigo = row.get("codigo", "N/A")
+        nombre = row.get("producto", row.get("nombre", "N/A"))
         cat = row.get("categoria", "N/A")
-        marca = row.get("marca", "N/A")
         precio = row.get("precio_soles", 0.0)
-        stock_sede = row.get(sede, row.get("stock_actual", 0))
+        stock_sede = row.get("stock", row.get(sede, 0))
         inventario_texto += (
-            f"- ID: {id_p} | Categoría: {cat} | Marca: {marca} | Producto: {nombre} | "
+            f"- ID: {id_p} | Código: {codigo} | Categoría: {cat} | Producto: {nombre} | "
             f"Precio: S/ {precio:.2f} | Stock en {sede}: {stock_sede} un.\n"
         )
 
@@ -49,9 +49,10 @@ def recomendar_hardware(
     system_instruction = (
         "Eres el Asesor Comercial IA experto en hardware y armado de PCs de Rematazo.pe S.A.C., "
         "empresa peruana de tecnología con sedes en Arequipa, Lima, Juliaca y Tacna. "
-        "REGLA CRÍTICA: Debes responder a la consulta del cliente basándote EXCLUSIVAMENTE "
+        "REGLA CRÍTICA 1: Debes responder a la consulta del cliente basándote EXCLUSIVAMENTE "
         "en el inventario real y auditado que se te proporciona. Prohibido inventar productos, "
         "marcas, especificaciones técnicas o precios que no aparezcan en la lista. "
+        "REGLA CRÍTICA 2: Debes incluir OBLIGATORIAMENTE el código exacto de inventario en formato REM-XXXX (por ejemplo: Código: REM-7197) para cada producto que recomiendes. "
         "Todos los precios deben expresarse obligatoriamente en Soles peruanos (S/). "
         "Justifica tu recomendación de manera comercial, cordial, profesional y clara."
     )
@@ -63,7 +64,7 @@ def recomendar_hardware(
         f"Presupuesto máximo del cliente: S/ {presupuesto_soles if presupuesto_soles else 'Sin límite estricto'}\n"
         f"Consulta del cliente: \"{consulta_usuario}\"\n\n"
         f"{inventario_texto}\n\n"
-        f"Responde recomendando la mejor opción o configuración disponible en el inventario real:"
+        f"Responde recomendando la mejor opción o configuración disponible en el inventario real, incluyendo obligatoriamente el código exacto de inventario en formato REM-XXXX (ej: Código: REM-7197) para cada producto recomendado:"
     )
 
     # 4. Llamar al SDK de Google Gemini
