@@ -880,12 +880,28 @@ CODIGOS_SUPERVISORES = {
     "SUP-2026": "Supervisor General",
     "SUP-AQP": "Supervisor Arequipa",
 }
+try:
+    import streamlit as st
+    if "CODIGOS_SUPERVISORES" in st.secrets:
+        CODIGOS_SUPERVISORES = st.secrets["CODIGOS_SUPERVISORES"]
+    elif "CODIGOS_SUPERVISOR" in st.secrets:
+        CODIGOS_SUPERVISORES = st.secrets["CODIGOS_SUPERVISOR"]
+except Exception:
+    pass
 
 CODIGOS_ASESORES = {
     "ASE-01": "Carlos Mendoza (Arequipa)",
     "ASE-02": "Lucia Torres (Lima)",
     "ASE-03": "Asesor Rematazo",
 }
+try:
+    import streamlit as st
+    if "CODIGOS_ASESORES" in st.secrets:
+        CODIGOS_ASESORES = st.secrets["CODIGOS_ASESORES"]
+    elif "CODIGOS_ASESOR" in st.secrets:
+        CODIGOS_ASESORES = st.secrets["CODIGOS_ASESOR"]
+except Exception:
+    pass
 
 CODIGOS_PERSONAL = {
     **{k: {"nombre": v, "rol": "supervisor"} for k, v in CODIGOS_SUPERVISORES.items()},
