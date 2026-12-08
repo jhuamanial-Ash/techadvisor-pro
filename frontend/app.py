@@ -18,7 +18,8 @@ from backend.logica import (
     sincronizar_con_web,
     anular_movimiento,
     generar_enlace_whatsapp,
-    generar_pdf_proforma
+    generar_pdf_proforma,
+    validar_acceso_personal
 )
 from backend.ia_asesor import recomendar_hardware
 
@@ -58,6 +59,101 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Inicializar control de acceso por perfil en session_state
+st.session_state.setdefault("perfil_acceso", None)
+
+# Si no ha iniciado sesión, mostrar pantalla de bienvenida / login centrada
+if st.session_state["perfil_acceso"] is None:
+    fondo_login_path = "frontend/assets/fondo_login.png"
+    if os.path.exists(fondo_login_path):
+        with open(fondo_login_path, "rb") as f:
+            login_b64 = base64.b64encode(f.read()).decode("utf-8")
+        login_css = f"""
+            <style>
+            [data-testid="stAppViewContainer"] {{
+                background-image: linear-gradient(rgba(10,17,24,0.5), rgba(10,17,24,0.7)), url("data:image/png;base64,{login_b64}");
+                background-size: cover;
+                background-position: center;
+                background-attachment: fixed;
+            }}
+            [data-testid="stHeader"] {{
+                background: transparent;
+            }}
+            [data-testid="stVerticalBlockBorderWrapper"] {{
+                background-color: rgba(13,23,33,0.82);
+                backdrop-filter: blur(8px);
+                border-radius: 12px;
+            }}
+            </style>
+        """
+        st.markdown(login_css, unsafe_allow_html=True)
+
+    st.markdown("""
+        <div style="background: linear-gradient(115deg, rgba(10, 22, 34, 0.55) 0%, rgba(0, 180, 216, 0.16) 48%, rgba(16, 185, 129, 0.18) 78%, rgba(10, 22, 34, 0.62) 100%); backdrop-filter: blur(8px); border: 1px solid rgba(34, 211, 238, 0.42); box-shadow: 0 0 28px rgba(16, 185, 129, 0.16), inset 0 0 24px rgba(34, 211, 238, 0.12); border-radius: 14px; padding: 28px 24px; margin-bottom: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
+            <h1 style="margin:0; font-size:30px; font-weight:800; color:#FFFFFF; letter-spacing:-0.5px;">TechAdvisor Pro - Rematazo.pe SAC</h1>
+            <p style="margin:6px 0 0 0; font-size:15px; color:#34D399; font-weight:500;">Selecciona tu perfil de acceso para ingresar al sistema</p>
+        </div>
+    """, unsafe_allow_html=True)
+    
+    col_cli, col_staff = st.columns(2, gap="large")
+    
+    with col_cli:
+        with st.container(border=True):
+            st.markdown("### 🛒 Soy Cliente")
+            st.markdown("Accede al catálogo de hardware, cotizador inteligente, recomendador con IA y genera tus proformas de manera rápida y sin compromiso.")
+            st.markdown("")
+            st.markdown("")
+            if st.button("Ingresar como Cliente", use_container_width=True, key="btn_login_cliente"):
+                st.session_state["perfil_acceso"] = {"rol": "cliente", "nombre": "Cliente Web"}
+                st.rerun()
+                
+    with col_staff:
+        with st.container(border=True):
+            st.markdown("### 👨‍💼 Soy Asesor / Supervisor")
+            st.markdown("Acceso exclusivo para el personal comercial y administrativo de Rematazo.pe (gestión de stock, auditoría ISO y sincronización).")
+            codigo_ingresado = st.text_input("Código único de personal", type="password", key="input_codigo_personal_login")
+            if st.button("Ingresar al Panel Comercial", use_container_width=True, key="btn_login_staff"):
+                res_val = validar_acceso_personal(codigo_ingresado)
+                if res_val.get("valido"):
+                    st.session_state["perfil_acceso"] = {
+                        "rol": res_val.get("rol"),
+                        "nombre": res_val.get("nombre")
+                    }
+                    st.rerun()
+                else:
+                    st.error("Código inválido")
+                    
+    st.stop()
+
+# Obtener perfil actual logueado
+perfil_actual = st.session_state["perfil_acceso"]
+rol = perfil_actual.get("rol")
+nombre_usuario = perfil_actual.get("nombre")
+
+fondo_app_path = "frontend/assets/fondo_app.png"
+if os.path.exists(fondo_app_path):
+    with open(fondo_app_path, "rb") as f:
+        app_b64 = base64.b64encode(f.read()).decode("utf-8")
+    app_css = f"""
+        <style>
+        [data-testid="stAppViewContainer"], .stApp {{
+            background-image: linear-gradient(rgba(10, 17, 24, 0.45), rgba(10, 17, 24, 0.62)), url("data:image/png;base64,{app_b64}") !important;
+            background-size: cover !important;
+            background-position: center !important;
+            background-attachment: fixed !important;
+        }}
+        [data-testid="stHeader"] {{
+            background: transparent !important;
+        }}
+        [data-testid="stVerticalBlockBorderWrapper"] {{
+            background-color: rgba(13, 23, 33, 0.84) !important;
+            backdrop-filter: blur(6px);
+            border-radius: 12px;
+        }}
+        </style>
+    """
+    st.markdown(app_css, unsafe_allow_html=True)
 
 # Estilos CSS personalizados para diseño moderno y tarjetas visuales
 st.markdown("""
@@ -143,24 +239,15 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-# Cargar banner de cabecera en base64
-img_b64 = ""
-banner_path = "frontend/assets/banner_bg.png"
-if os.path.exists(banner_path):
-    with open(banner_path, "rb") as f:
-        img_b64 = base64.b64encode(f.read()).decode("utf-8")
-
 # Título principal con cabecera personalizada
-st.markdown(f"""
-    <div style="background: url('data:image/png;base64,{img_b64}') center/cover no-repeat; border-radius: 14px; border: 1px solid rgba(45, 212, 191, 0.35); padding: 36px 0; margin-bottom: 18px; overflow: hidden;">
-        <div style="display: flex; align-items: center; gap: 32px; background: linear-gradient(90deg, rgba(4, 14, 22, 0.88) 0%, rgba(4, 14, 22, 0.65) 55%, rgba(4, 14, 22, 0.82) 100%); padding: 18px 36px; border-top: 1px solid rgba(16, 185, 129, 0.25); border-bottom: 1px solid rgba(16, 185, 129, 0.25);">
-            <div style="border: 2.5px solid #22C55E; border-radius: 12px; padding: 8px 16px; background: rgba(5, 25, 18, 0.85); box-shadow: 0 0 18px rgba(34, 197, 94, 0.55); line-height: 1.05; font-weight: 900; font-size: 24px; color: #22C55E; letter-spacing: 1px;">
-                REMA<br>TAZO<span style="background:#22C55E; color:#04120B; font-size:10px; padding:1px 4px; border-radius:3px; margin-left:3px; vertical-align:bottom;">.PE</span>
-            </div>
-            <div>
-                <h1 style="margin:0; font-size:30px; font-weight:800; color:#FFFFFF; letter-spacing:-0.5px;">TechAdvisor Pro - Rematazo.pe SAC</h1>
-                <p style="margin:6px 0 0 0; font-size:15px; color:#34D399; font-weight:500;">Tu asistente experto en hardware, cotizaciones rápidas y armado de PCs a medida</p>
-            </div>
+st.markdown("""
+    <div style="background: linear-gradient(115deg, rgba(10, 22, 34, 0.55) 0%, rgba(0, 180, 216, 0.16) 48%, rgba(16, 185, 129, 0.18) 78%, rgba(10, 22, 34, 0.62) 100%); backdrop-filter: blur(8px); border: 1px solid rgba(34, 211, 238, 0.42); box-shadow: 0 0 28px rgba(16, 185, 129, 0.16), inset 0 0 24px rgba(34, 211, 238, 0.12); border-radius: 14px; padding: 24px 36px; margin-bottom: 18px; display: flex; align-items: center; gap: 32px;">
+        <div style="border: 2.5px solid #22C55E; border-radius: 12px; padding: 8px 16px; background: rgba(5, 25, 18, 0.85); box-shadow: 0 0 18px rgba(34, 197, 94, 0.55); line-height: 1.05; font-weight: 900; font-size: 24px; color: #22C55E; letter-spacing: 1px;">
+            REMA<br>TAZO<span style="background:#22C55E; color:#04120B; font-size:10px; padding:1px 4px; border-radius:3px; margin-left:3px; vertical-align:bottom;">.PE</span>
+        </div>
+        <div>
+            <h1 style="margin:0; font-size:30px; font-weight:800; color:#FFFFFF; letter-spacing:-0.5px;">TechAdvisor Pro - Rematazo.pe SAC</h1>
+            <p style="margin:6px 0 0 0; font-size:15px; color:#34D399; font-weight:500;">Tu asistente experto en hardware, cotizaciones rápidas y armado de PCs a medida</p>
         </div>
     </div>
 """, unsafe_allow_html=True)
@@ -168,25 +255,30 @@ st.markdown(f"""
 # ==========================================
 # 1. BARRA LATERAL (SIDEBAR)
 # ==========================================
-st.sidebar.header("🔄 Sincronización en Vivo")
-if st.sidebar.button("🔄 Sincronizar catálogo con Rematazo.pe", type="primary"):
-    with st.spinner("⏳ Extrayendo datos de Rematazo.pe, ejecutando ETL y auditando calidad ISO..."):
-        try:
-            res_sync = sincronizar_con_web()
-            st.sidebar.success(
-                f"✅ Sincronización exitosa!\n\n"
-                f"• Extraídos: {res_sync.get('total_extraidos', 0)}\n"
-                f"• Válidos: {res_sync.get('total_validos', 0)}\n"
-                f"• Rechazados: {res_sync.get('total_rechazados', 0)}\n"
-                f"• Aptitud ISO: {res_sync.get('aptitud_pct', 0)}%"
-            )
-        except Exception as e:
-            st.sidebar.error(f"❌ Error en sincronización: {e}")
+if rol != "cliente":
+    st.sidebar.header("🔄 Sincronización en Vivo")
+    if st.sidebar.button("🔄 Sincronizar catálogo con Rematazo.pe", type="primary", disabled=(rol != "supervisor")):
+        with st.spinner("⏳ Extrayendo datos de Rematazo.pe, ejecutando ETL y auditando calidad ISO..."):
+            try:
+                res_sync = sincronizar_con_web()
+                st.sidebar.success(
+                    f"✅ Sincronización exitosa!\n\n"
+                    f"• Extraídos: {res_sync.get('total_extraidos', 0)}\n"
+                    f"• Válidos: {res_sync.get('total_validos', 0)}\n"
+                    f"• Rechazados: {res_sync.get('total_rechazados', 0)}\n"
+                    f"• Aptitud ISO: {res_sync.get('aptitud_pct', 0)}%"
+                )
+            except Exception as e:
+                st.sidebar.error(f"❌ Error en sincronización: {e}")
+    st.sidebar.markdown("---")
 
-st.sidebar.markdown("---")
 st.sidebar.header("🎛️ Filtros de Búsqueda")
 
-vendedor_nombre = st.sidebar.text_input("👤 Asesor / Vendedor", value="Asesor Rematazo")
+if rol == "cliente":
+    vendedor_nombre = "Autoservicio Cliente"
+else:
+    default_vendedor = nombre_usuario if nombre_usuario else "Asesor Rematazo"
+    vendedor_nombre = st.sidebar.text_input("👤 Asesor / Vendedor", value=default_vendedor)
 
 # Selector de Sede Comercial (6 sedes reales: Arequipa, Lima, Juliaca, Tacna, Cusco, Chiclayo)
 sedes_disponibles = ["Todas", "Arequipa", "Lima", "Juliaca", "Tacna", "Cusco", "Chiclayo"]
@@ -230,14 +322,32 @@ with st.sidebar.expander("ℹ️ Detalles Técnicos del Sistema"):
         "• IA: Google Gemini API"
     )
 
+st.sidebar.markdown("---")
+if st.sidebar.button("Cerrar sesión / Cambiar perfil", use_container_width=True):
+    st.session_state["perfil_acceso"] = None
+    st.rerun()
+
 # ==========================================
 # PESTAÑAS PRINCIPALES
 # ==========================================
-tab1, tab2, tab3 = st.tabs([
-    "🤖 Asesor Comercial IA & Catálogo", 
-    "📊 Auditoría de Calidad ISO/IEC 25012",
-    "📦 Inventario Multisede, Alertas y Movimientos"
-])
+class DummyTab:
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+if rol == "cliente":
+    tab1, = st.tabs([
+        "🤖 Asesor Comercial IA & Catálogo"
+    ])
+    tab2 = DummyTab()
+    tab3 = DummyTab()
+else:
+    tab1, tab2, tab3 = st.tabs([
+        "🤖 Asesor Comercial IA & Catálogo", 
+        "📊 Auditoría de Calidad ISO/IEC 25012",
+        "📦 Inventario Multisede, Alertas y Movimientos"
+    ])
 
 # ------------------------------------------
 # PESTAÑA 1: ASESOR COMERCIAL IA & CATÁLOGO
@@ -322,7 +432,11 @@ with tab1:
                 st.session_state.sugerencia_ia_proforma = []
 
             # Parámetros generales de la solicitud
-            tipo_operacion = st.selectbox("Tipo de Solicitud", ["Reserva", "Cotización"], key="tipo_op_cart")
+            if rol == "cliente":
+                tipo_operacion = "Cotización"
+                st.selectbox("Tipo de Solicitud", ["Cotización"], index=0, disabled=True, key="tipo_op_cart_cliente")
+            else:
+                tipo_operacion = st.selectbox("Tipo de Solicitud", ["Reserva", "Cotización"], key="tipo_op_cart")
             
             sedes_atencion = ["Arequipa", "Lima", "Juliaca", "Tacna", "Cusco", "Chiclayo"]
             default_sede_idx = sedes_atencion.index(sede_seleccionada) if sede_seleccionada in sedes_atencion else 0
@@ -658,117 +772,122 @@ with tab1:
 # PESTAÑA 2: AUDITORÍA DE CALIDAD ISO/IEC 25012
 # ------------------------------------------
 with tab2:
-    st.subheader("🛡️ Auditoría de Calidad de Datos (ISO/IEC 25012)")
-    st.markdown("Evaluación estricta de formato, completitud, unicidad y consistencia sobre el catálogo de Rematazo.pe.")
+    if rol != "cliente":
+        st.subheader("🛡️ Auditoría de Calidad de Datos (ISO/IEC 25012)")
+        st.markdown("Evaluación estricta de formato, completitud, unicidad y consistencia sobre el catálogo de Rematazo.pe.")
 
-    metricas = calcular_metricas_iso25012()
-    info_sinc = metricas.get("info_sync", {})
+        metricas = calcular_metricas_iso25012()
+        info_sinc = metricas.get("info_sync", {})
 
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric(label="✅ Productos Válidos (Base Apta)", value=metricas.get("total_validos", 0))
-    with col2:
-        st.metric(label="❌ Registros Rechazados (Bitácora)", value=metricas.get("total_rechazados", 0))
-    with col3:
-        st.metric(label="📈 Porcentaje de Aptitud ISO", value=f"{metricas.get('porcentaje_aptitud', 0.0)}%")
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric(label="✅ Productos Válidos (Base Apta)", value=metricas.get("total_validos", 0))
+        with col2:
+            st.metric(label="❌ Registros Rechazados (Bitácora)", value=metricas.get("total_rechazados", 0))
+        with col3:
+            st.metric(label="📈 Porcentaje de Aptitud ISO", value=f"{metricas.get('porcentaje_aptitud', 0.0)}%")
 
-    if info_sinc:
-        st.info(
-            f"ℹ️ **Última Sincronización Registrada:**\n\n"
-            f"• Fecha: `{info_sinc.get('fecha_sync')}`\n"
-            f"• Fuente: `{info_sinc.get('fuente')}`\n"
-            f"• Total Extraídos: `{info_sinc.get('total_extraidos')}` | Válidos: `{info_sinc.get('total_validos')}` | Rechazados: `{info_sinc.get('total_rechazados')}`"
-        )
+        if info_sinc:
+            st.info(
+                f"ℹ️ **Última Sincronización Registrada:**\n\n"
+                f"• Fecha: `{info_sinc.get('fecha_sync')}`\n"
+                f"• Fuente: `{info_sinc.get('fuente')}`\n"
+                f"• Total Extraídos: `{info_sinc.get('total_extraidos')}` | Válidos: `{info_sinc.get('total_validos')}` | Rechazados: `{info_sinc.get('total_rechazados')}`"
+            )
 
-    st.markdown("---")
-    st.subheader("📋 1. Base Apta (Productos Validados en 3FN)")
-    df_aptos = limpiar_utf8(metricas.get("df_validos", pd.DataFrame()))
-    if df_aptos.empty:
-        st.info("La Base Apta se encuentra vacía.")
-    else:
-        st.dataframe(df_aptos, width="stretch", hide_index=True)
+        st.markdown("---")
+        st.subheader("📋 1. Base Apta (Productos Validados en 3FN)")
+        df_aptos = limpiar_utf8(metricas.get("df_validos", pd.DataFrame()))
+        if df_aptos.empty:
+            st.info("La Base Apta se encuentra vacía.")
+        else:
+            st.dataframe(df_aptos, width="stretch", hide_index=True)
 
-    st.markdown("---")
-    st.subheader("⚠️ 2. Bitácora de Rechazos ISO/IEC 25012 (`auditoria_iso25012`)")
-    df_bitacora = limpiar_utf8(metricas.get("df_rechazados", pd.DataFrame()))
-    if df_bitacora.empty:
-        st.success("🎉 ¡Excelente! No se registran rechazos ni anomalías en la bitácora ISO.")
-    else:
-        st.dataframe(df_bitacora, width="stretch", hide_index=True)
+        st.markdown("---")
+        st.subheader("⚠️ 2. Bitácora de Rechazos ISO/IEC 25012 (`auditoria_iso25012`)")
+        df_bitacora = limpiar_utf8(metricas.get("df_rechazados", pd.DataFrame()))
+        if df_bitacora.empty:
+            st.success("🎉 ¡Excelente! No se registran rechazos ni anomalías en la bitácora ISO.")
+        else:
+            st.dataframe(df_bitacora, width="stretch", hide_index=True)
 
 # ------------------------------------------
 # PESTAÑA 3: INVENTARIO MULTISEDE, ALERTAS Y MOVIMIENTOS
 # ------------------------------------------
 with tab3:
-    st.subheader("🏢 Distribución de Stock Multisede")
-    df_sedes = limpiar_utf8(obtener_stock_sedes())
-    if df_sedes.empty:
-        st.info("No hay información de stock multisede disponible.")
-    else:
-        st.dataframe(df_sedes, width="stretch", hide_index=True)
+    if rol != "cliente":
+        st.subheader("🏢 Distribución de Stock Multisede")
+        df_sedes = limpiar_utf8(obtener_stock_sedes())
+        if df_sedes.empty:
+            st.info("No hay información de stock multisede disponible.")
+        else:
+            st.dataframe(df_sedes, width="stretch", hide_index=True)
 
-    st.markdown("---")
-    st.subheader("⚠️ Alertas de Punto de Reposición (Déficit de Stock)")
-    df_alertas = limpiar_utf8(obtener_alertas_reposicion())
-    if df_alertas.empty:
-        st.success("🎉 ¡Excelente estado de inventario! No hay productos con déficit de stock respecto a su punto de reposición.")
-    else:
-        st.warning(f"⚠️ Se detectaron **{len(df_alertas)}** productos con stock por debajo del punto mínimo de reposición.")
-        st.dataframe(
-            df_alertas,
-            column_config={
-                "deficit": st.column_config.ProgressColumn(
-                    "Déficit",
-                    format="%d und.",
-                    min_value=0,
-                    max_value=10
-                )
-            },
-            width="stretch",
-            hide_index=True
-        )
-        
-        # Botón de descarga en Excel (alertas_reposicion.xlsx) en memoria con openpyxl
-        try:
-            buffer = io.BytesIO()
-            with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
-                df_alertas.to_excel(writer, index=False, sheet_name='Alertas_Reposicion')
-            excel_bytes = buffer.getvalue()
-            
-            st.download_button(
-                label="📥 Descargar Reporte de Alertas (alertas_reposicion.xlsx)",
-                data=excel_bytes,
-                file_name="alertas_reposicion.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        st.markdown("---")
+        st.subheader("⚠️ Alertas de Punto de Reposición (Déficit de Stock)")
+        df_alertas = limpiar_utf8(obtener_alertas_reposicion())
+        if df_alertas.empty:
+            st.success("🎉 ¡Excelente estado de inventario! No hay productos con déficit de stock respecto a su punto de reposición.")
+        else:
+            st.warning(f"⚠️ Se detectaron **{len(df_alertas)}** productos con stock por debajo del punto mínimo de reposición.")
+            st.dataframe(
+                df_alertas,
+                column_config={
+                    "deficit": st.column_config.ProgressColumn(
+                        "Déficit",
+                        format="%d und.",
+                        min_value=0,
+                        max_value=10
+                    )
+                },
+                width="stretch",
+                hide_index=True
             )
-        except Exception as e:
-            st.error(f"Error al generar archivo Excel de alertas: {e}")
-
-    st.markdown("---")
-    st.subheader("📜 Historial de Movimientos Auditado (JOIN con Sedes y Productos)")
-    df_movs = limpiar_utf8(obtener_historial_movimientos())
-    if df_movs.empty:
-        st.info("No se registran movimientos recientes en el inventario.")
-    else:
-        st.dataframe(df_movs, width="stretch", hide_index=True)
-        
-        st.markdown("#### 🗑️ Anular Movimiento / Cotización")
-        opciones_mov = {}
-        for _, row in df_movs.iterrows():
-            lbl = f"ID #{row['id_movimiento']} | {row['codigo']} - {row['producto']} ({row['sede']}) - {row['tipo']} (Cant: {row['cantidad']})"
-            opciones_mov[lbl] = row['id_movimiento']
             
-        mov_seleccionado = st.selectbox(
-            "Seleccione un movimiento para anular:",
-            options=list(opciones_mov.keys()),
-            key="select_anular_movimiento"
-        )
-        
-        if st.button("🗑️ Anular movimiento y restaurar stock", type="primary"):
-            id_a_anular = opciones_mov[mov_seleccionado]
-            exito, mensaje = anular_movimiento(id_a_anular)
-            if exito:
-                st.success(mensaje)
-                st.rerun()
+            # Botón de descarga en Excel (alertas_reposicion.xlsx) en memoria con openpyxl
+            try:
+                buffer = io.BytesIO()
+                with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+                    df_alertas.to_excel(writer, index=False, sheet_name='Alertas_Reposicion')
+                excel_bytes = buffer.getvalue()
+                
+                st.download_button(
+                    label="📥 Descargar Reporte de Alertas (alertas_reposicion.xlsx)",
+                    data=excel_bytes,
+                    file_name="alertas_reposicion.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+            except Exception as e:
+                st.error(f"Error al generar archivo Excel de alertas: {e}")
+
+        st.markdown("---")
+        st.subheader("📜 Historial de Movimientos Auditado (JOIN con Sedes y Productos)")
+        df_movs = limpiar_utf8(obtener_historial_movimientos())
+        if df_movs.empty:
+            st.info("No se registran movimientos recientes en el inventario.")
+        else:
+            st.dataframe(df_movs, width="stretch", hide_index=True)
+            
+            st.markdown("#### 🗑️ Anular Movimiento / Cotización")
+            if rol == "supervisor":
+                opciones_mov = {}
+                for _, row in df_movs.iterrows():
+                    lbl = f"ID #{row['id_movimiento']} | {row['codigo']} - {row['producto']} ({row['sede']}) - {row['tipo']} (Cant: {row['cantidad']})"
+                    opciones_mov[lbl] = row['id_movimiento']
+                    
+                mov_seleccionado = st.selectbox(
+                    "Seleccione un movimiento para anular:",
+                    options=list(opciones_mov.keys()),
+                    key="select_anular_movimiento"
+                )
+                
+                if st.button("🗑️ Anular movimiento y restaurar stock", type="primary"):
+                    id_a_anular = opciones_mov[mov_seleccionado]
+                    exito, mensaje = anular_movimiento(id_a_anular)
+                    if exito:
+                        st.success(mensaje)
+                        st.rerun()
+                    else:
+                        st.error(mensaje)
             else:
-                st.error(mensaje)
+                st.info("Solo un Supervisor puede anular movimientos registrados.")
