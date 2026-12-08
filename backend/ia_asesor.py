@@ -68,7 +68,16 @@ def recomendar_hardware(
     )
 
     # 4. Llamar al SDK de Google Gemini
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = None
+    try:
+        import streamlit as st
+        api_key = st.secrets.get("GEMINI_API_KEY")
+    except Exception:
+        pass
+
+    if not api_key:
+        api_key = os.getenv("GEMINI_API_KEY")
+
     if not api_key:
         return "[Error] La variable de entorno GEMINI_API_KEY no está configurada."
 
