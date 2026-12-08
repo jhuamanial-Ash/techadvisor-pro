@@ -578,11 +578,12 @@ def generar_enlace_whatsapp(
     detalle_items = ""
     for idx, item in enumerate(items, 1):
         codigo = item.get("codigo", "N/D")
+        sku_val = item.get("sku", item.get("id_producto", codigo))
         producto = limpiar_mojibake(item.get("producto", "Producto"))
         cantidad = item.get("cantidad", 1)
         precio = item.get("precio_soles", 0.0)
         subtotal = cantidad * precio
-        detalle_items += f"\u25b8 {cantidad}x {producto} ([{codigo}]) - S/ {subtotal:.2f}\n"
+        detalle_items += f"\u25b8 {cantidad}x {producto} ([SKU: {sku_val}] - Cód: {codigo}) - S/ {subtotal:.2f}\n"
 
     # Plantilla de respaldo con símbolos BMP de 3 bytes permitidos: \u2728, \u2705, \u25b8, \u26a1, \u2714
     if tipo_op_clean == 'Reserva':
@@ -805,7 +806,10 @@ def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor:
     fill = False
     for item in items:
         codigo = limpiar_mojibake(item.get("codigo", "N/D"))
-        producto = limpiar_mojibake(item.get("producto", "Producto"))
+        sku_val = item.get("sku", item.get("id_producto", ""))
+        sku_prefix = f"[SKU: {sku_val}] " if sku_val else ""
+        producto_raw = item.get("producto", "Producto")
+        producto = limpiar_mojibake(f"{sku_prefix}{producto_raw}")
         cantidad = int(item.get("cantidad", 1))
         p_unit = float(item.get("precio_soles", 0.0))
         subtotal = cantidad * p_unit

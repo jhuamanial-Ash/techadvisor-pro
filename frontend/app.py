@@ -614,7 +614,7 @@ with tab1:
                                     col_info, col_btn = st.columns([0.85, 0.15])
                                     with col_info:
                                         nombre_corto = item['producto'][:22] + "..." if len(item['producto']) > 22 else item['producto']
-                                        st.markdown(f"`{codigo_item}` | {nombre_corto} | `{item['cantidad']} x S/ {item['precio_soles']:.2f} = S/ {subtotal_item:.2f}`")
+                                        st.markdown(f"SKU: `{codigo_item}` | {nombre_corto} | `{item['cantidad']} x S/ {item['precio_soles']:.2f} = S/ {subtotal_item:.2f}`")
                                     with col_btn:
                                         if st.button("✕", key=f"btn_del_{sede_nombre}_{codigo_item}_{id_prod_item}", help="Quitar ítem"):
                                             st.session_state.carrito_cotizacion = [
@@ -675,6 +675,8 @@ with tab1:
                         st.session_state["carrito"] = st.session_state.carrito_cotizacion
                         pdf_bytes = generar_pdf_proforma(tipo_solicitud, sede_carrito, cliente_nombre, asesor_nombre, st.session_state["carrito"], total_carrito)
                         st.download_button("📄 Descargar Proforma PDF", data=pdf_bytes, file_name=f"{tipo_solicitud.lower()}_{cliente_nombre.replace(' ', '_')}.pdf", mime="application/pdf", use_container_width=True)
+
+                    st.link_button("🛒 Ver tienda oficial en rematazo.pe", "https://rematazo.pe", use_container_width=True)
 
                     if st.session_state.get("abrir_wa_auto"):
                         url_auto = st.session_state.pop("abrir_wa_auto")
