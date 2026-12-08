@@ -3,6 +3,7 @@ import base64
 import io
 import re
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 from PIL import Image
 from backend.logica import (
@@ -15,7 +16,8 @@ from backend.logica import (
     obtener_stock_sedes,
     obtener_alertas_reposicion,
     sincronizar_con_web,
-    anular_movimiento
+    anular_movimiento,
+    generar_enlace_whatsapp
 )
 from backend.ia_asesor import recomendar_hardware
 
@@ -183,6 +185,8 @@ if st.sidebar.button("🔄 Sincronizar catálogo con Rematazo.pe", type="primary
 st.sidebar.markdown("---")
 st.sidebar.header("🎛️ Filtros de Búsqueda")
 
+vendedor_nombre = st.sidebar.text_input("👤 Asesor / Vendedor", value="Asesor Rematazo")
+
 # Selector de Sede Comercial (6 sedes reales: Arequipa, Lima, Juliaca, Tacna, Cusco, Chiclayo)
 sedes_disponibles = ["Todas", "Arequipa", "Lima", "Juliaca", "Tacna", "Cusco", "Chiclayo"]
 sede_seleccionada = st.sidebar.selectbox("📍 Sede Comercial", sedes_disponibles, index=1) # Por defecto Arequipa
@@ -324,6 +328,7 @@ with tab1:
             sede_op = st.selectbox("Sede de Atención", sedes_atencion, index=default_sede_idx, key="sede_op_cart")
             
             cliente_nombre = st.text_input("Nombre del Cliente / Empresa", "Cliente Rematazo", key="cliente_nombre_cart")
+            telefono_cliente = st.text_input("📱 WhatsApp del Cliente", placeholder="987654321", key="wa_cliente_input")
 
             st.markdown("---")
 
@@ -509,6 +514,19 @@ with tab1:
                     st.markdown(f"### **Total a Pagar (S/): S/ {total_carrito:.2f}**")
                     st.markdown("<p style='font-size: 0.85rem; color: #6B7280; margin-top: -0.5rem;'>* Precios finales incluyen IGV</p>", unsafe_allow_html=True)
 
+                    digitos = "".join(filter(str.isdigit, telefono_cliente))
+                    enlace_directo = None
+                    if len(digitos) == 9 and st.session_state.carrito_cotizacion:
+                        enlace_directo = generar_enlace_whatsapp(
+                            telefono_cliente,
+                            cliente_nombre,
+                            vendedor_nombre,
+                            sede_op,
+                            tipo_operacion,
+                            st.session_state.carrito_cotizacion,
+                            total_carrito
+                        )
+
                     col_vaciar, col_reg = st.columns(2)
                     with col_vaciar:
                         if st.button("🗑️ Vaciar lista", key="btn_vaciar_carrito", use_container_width=True):
@@ -525,10 +543,19 @@ with tab1:
                             if exito:
                                 st.success(f"✅ ¡{tipo_operacion} registrada con éxito para {cliente_nombre}! Total registrado: S/ {total_carrito:.2f}")
                                 st.balloons()
+                                if len(digitos) == 9 and enlace_directo:
+                                    st.session_state["abrir_wa_auto"] = enlace_directo
                                 st.session_state.carrito_cotizacion = []
                                 st.rerun()
                             else:
                                 st.error(f"❌ {mensaje}")
+
+                    if enlace_directo:
+                        st.link_button("📲 Enviar Proforma por WhatsApp", enlace_directo, type="primary", use_container_width=True)
+
+                    if st.session_state.get("abrir_wa_auto"):
+                        url_auto = st.session_state.pop("abrir_wa_auto")
+                        components.html(f"<script>window.open('{url_auto}', '_blank');</script>", height=0)
 
     st.markdown("---")
 

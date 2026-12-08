@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import urllib.parse
 from datetime import datetime
 import pandas as pd
 from database.etl_rematazo import sincronizar_catalogo
@@ -533,5 +534,117 @@ def anular_movimiento(id_movimiento: int) -> tuple[bool, str]:
         return (False, f"Error en anulación de movimiento: {e}")
     finally:
         conn.close()
+
+def generar_enlace_whatsapp(
+    telefono_cliente: str, 
+    cliente: str, 
+    vendedor: str, 
+    sede: str, 
+    tipo_operacion: str, 
+    items: list[dict], 
+    total: float
+) -> str:
+    """
+    Genera un enlace de WhatsApp con una plantilla profesional y cálida para Reserva o Cotización de Rematazo.pe,
+    integrando Google Gemini (gemini-2.5-flash) y carga de .env.
+    """
+    from dotenv import load_dotenv
+    load_dotenv()
+
+    def limpiar_mojibake(texto: str) -> str:
+        if not isinstance(texto, str):
+            return texto
+        try:
+            return texto.encode("latin1").decode("utf-8")
+        except Exception:
+            return texto
+
+    cliente = limpiar_mojibake(cliente)
+    vendedor = limpiar_mojibake(vendedor)
+    sede = limpiar_mojibake(sede)
+
+    telefono_limpio = "".join(filter(str.isdigit, str(telefono_cliente)))
+    if len(telefono_limpio) == 9:
+        telefono_limpio = "51" + telefono_limpio
+    elif not telefono_limpio:
+        telefono_limpio = "51999999999"
+
+    tipo_op_clean = str(tipo_operacion).strip().capitalize()
+    if tipo_op_clean in ['Cotización proforma', 'Cotizacion', 'Cotización']:
+        tipo_op_clean = 'Cotización'
+    else:
+        tipo_op_clean = 'Reserva'
+
+    detalle_items = ""
+    for idx, item in enumerate(items, 1):
+        codigo = item.get("codigo", "N/D")
+        producto = limpiar_mojibake(item.get("producto", "Producto"))
+        cantidad = item.get("cantidad", 1)
+        precio = item.get("precio_soles", 0.0)
+        subtotal = cantidad * precio
+        detalle_items += f"\u25b8 {cantidad}x {producto} ([{codigo}]) - S/ {subtotal:.2f}\n"
+
+    # Plantilla de respaldo con símbolos BMP de 3 bytes permitidos: \u2728, \u2705, \u25b8, \u26a1, \u2714
+    if tipo_op_clean == 'Reserva':
+        texto_base = (
+            f"\u2728 _¡Hola, *{cliente}*_!\n\n"
+            f"Te saluda *{vendedor}* de \u26a1 *Rematazo.pe*.\n\n"
+            f"\u2705 ¡Excelente noticia! Hemos registrado exitosamente tu *Reserva* en nuestra sede de \u25b8 *{sede}*.\n\n"
+            f"\u2714 *Detalle de tus productos separados:*\n"
+            f"{detalle_items}\n"
+            f"\u2728 *Monto Total:* *S/ {total:.2f}*\n\n"
+            f"\u26a1 *Importante:* Tus equipos ya están apartados esperándote. Acércate por tienda para realizar el pago y recogerlos.\n\n"
+            f"\u2705 ¡Quedamos a tu entera disposición y muchas gracias por confiar en nosotros!"
+        )
+    else:
+        texto_base = (
+            f"\u2728 _¡Hola, *{cliente}*_!\n\n"
+            f"Te saluda *{vendedor}* de \u26a1 *Rematazo.pe*.\n\n"
+            f"\u2705 Aquí tienes el detalle de tu *Cotización* solicitada para la sede de \u25b8 *{sede}*:\n\n"
+            f"\u2714 *Detalle de productos cotizados:*\n"
+            f"{detalle_items}\n"
+            f"\u2728 *Total Estimado:* *S/ {total:.2f}*\n\n"
+            f"\u26a1 *Nota:* Esta proforma es sin compromiso y los precios/stock están sujetos a disponibilidad al concretar.\n\n"
+            f"\u2705 ¡Escríbenos si tienes cualquier duda o consulta!"
+        )
+
+    texto_final = texto_base
+
+    try:
+        from google import genai
+        client = genai.Client()
+        
+        prompt = (
+            "Eres un Asesor Comercial cálido, cercano, amigable y experto de Rematazo.pe S.A.C. "
+            "Redacta un mensaje de WhatsApp cálido y cercano de máximo 12 líneas para el cliente de parte del vendedor, basándote estrictamente en los siguientes datos:\n"
+            f"- Tipo de operación: {tipo_op_clean}\n"
+            f"- Cliente: {cliente}\n"
+            f"- Vendedor: {vendedor}\n"
+            f"- Sede: {sede}\n"
+            f"- Monto Total: S/ {total:.2f}\n"
+            f"- Detalle de productos:\n{detalle_items}\n\n"
+            "Instrucciones obligatorias:\n"
+            "- Máximo 12 líneas de extensión.\n"
+            "- PROHIBIDO usar emojis de 4 bytes. Usa ÚNICAMENTE símbolos BMP permitidos como \\u2728, \\u2705, \\u25b8, \\u26a1, \\u2714.\n"
+            "- Usa formato nativo (*negrita*, _cursiva_).\n"
+            "- Si es Reserva: menciona que su stock ya está separado y apartado para su pago y recojo en la tienda de esa sede.\n"
+            "- Si es Cotización: menciona que es una cotización/proforma sin compromiso.\n"
+            "- Devuelve ÚNICAMENTE el texto final del mensaje, sin explicaciones ni introducciones adicionales."
+        )
+
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt
+        )
+        if response and response.text:
+            texto_final = response.text.strip()
+    except Exception:
+        pass
+
+    mensaje_final = texto_final.replace("\\n", "\n")
+    mensaje_final = "".join(c for c in mensaje_final if ord(c) <= 0xFFFF)
+    texto_codificado = urllib.parse.quote(mensaje_final, encoding="utf-8", safe="")
+    return f"https://api.whatsapp.com/send?phone={telefono_limpio}&text={texto_codificado}"
+
 
 
