@@ -650,10 +650,11 @@ def generar_enlace_whatsapp(
 def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor: str, items: list, total: float) -> bytes:
     """
     Genera un documento PDF profesional de cotización o reserva usando fpdf2.
-    Aplica limpieza de mojibake y codificación latin-1 (replace) para evitar errores con tildes/símbolos.
+    Diseño corporativo Rematazo.pe S.A.C.
     Retorna los bytes del PDF.
     """
     from fpdf import FPDF
+    import os
 
     def limpiar_mojibake(texto: str) -> str:
         if not isinstance(texto, str):
@@ -668,56 +669,138 @@ def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor:
     if "RESERVA" in tipo_op:
         titulo_doc = "CONSTANCIA DE RESERVA"
     else:
-        titulo_doc = "COTIZACION DE HARDWARE"
+        titulo_doc = "PROFORMA COMERCIAL"
 
     sede_clean = limpiar_mojibake(sede)
     cliente_clean = limpiar_mojibake(cliente)
     vendedor_clean = limpiar_mojibake(vendedor)
     fecha_actual = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    codigo_operacion = f"REM-{datetime.now().strftime('%Y%m%d%H%M%S')[-8:]}"
 
-    pdf = FPDF()
+    pdf = FPDF(orientation='P', unit='mm', format='A4')
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
 
-    # Encabezado Empresa
-    pdf.set_font("helvetica", "B", 16)
-    pdf.set_text_color(26, 82, 118)
-    pdf.cell(0, 8, limpiar_mojibake("REMATAZO.PE S.A.C."), align="C", new_x="LMARGIN", new_y="NEXT")
+    # 1. Cabecera superior: Fondo azul marino oscuro (#0D1B2A), línea inferior verde esmeralda (#10B981) de 4px
+    pdf.set_fill_color(13, 27, 42)
+    pdf.rect(0, 0, 210, 36, style='F')
 
-    pdf.set_font("helvetica", "B", 12)
-    pdf.set_text_color(100, 100, 100)
-    pdf.cell(0, 6, titulo_doc, align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_fill_color(16, 185, 129)
+    pdf.rect(0, 36, 210, 4, style='F')
 
-    pdf.ln(5)
+    # Logo a la izquierda junto al nombre y subtítulo
+    logo_path = "frontend/assets/logo.png"
+    if os.path.exists(logo_path):
+        try:
+            pdf.image(logo_path, x=10, y=6, w=14)
+            text_x = 28
+        except Exception:
+            text_x = 15
+    else:
+        text_x = 15
 
-    # Datos generales
-    pdf.set_font("helvetica", "", 10)
-    pdf.set_text_color(50, 50, 50)
-
-    pdf.cell(95, 6, limpiar_mojibake(f"Fecha: {fecha_actual}"), new_x="RIGHT", new_y="TOP")
-    pdf.cell(95, 6, limpiar_mojibake(f"Sede: {sede_clean}"), new_x="LMARGIN", new_y="NEXT")
-
-    pdf.cell(95, 6, limpiar_mojibake(f"Cliente: {cliente_clean}"), new_x="RIGHT", new_y="TOP")
-    pdf.cell(95, 6, limpiar_mojibake(f"Asesor: {vendedor_clean}"), new_x="LMARGIN", new_y="NEXT")
-
-    pdf.ln(8)
-
-    # Tabla de Productos: Encabezados
-    pdf.set_font("helvetica", "B", 9)
-    pdf.set_fill_color(41, 128, 185)
+    pdf.set_xy(text_x, 8)
+    pdf.set_font("helvetica", "B", 13)
     pdf.set_text_color(255, 255, 255)
+    pdf.cell(100, 6, limpiar_mojibake("REMATAZO.PE S.A.C."), align="L")
 
-    col_w = [30, 85, 20, 25, 30]
-    headers = ["Codigo", "Producto", "Cant", "P. Unit (S/)", "Subtotal (S/)"]
+    pdf.set_xy(text_x, 15)
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(200, 215, 230)
+    pdf.cell(100, 5, limpiar_mojibake("TechAdvisor Pro | Gestión de Hardware & Armado de PCs"), align="L")
+
+    # Recuadro arriba a la derecha con código de operación y fecha
+    pdf.set_fill_color(27, 59, 72)
+    pdf.set_draw_color(16, 185, 129)
+    pdf.rect(130, 6, 70, 24, style='DF')
+
+    pdf.set_xy(132, 8)
+    pdf.set_font("helvetica", "B", 8)
+    pdf.set_text_color(16, 185, 129)
+    pdf.cell(66, 4, limpiar_mojibake(f"N° OP: {codigo_operacion}"), align="R")
+
+    pdf.set_xy(132, 14)
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(240, 245, 250)
+    pdf.cell(66, 4, limpiar_mojibake(f"Fecha: {fecha_actual}"), align="R")
+
+    pdf.set_xy(132, 20)
+    pdf.set_font("helvetica", "I", 7)
+    pdf.set_text_color(180, 200, 215)
+    pdf.cell(66, 4, limpiar_mojibake(f"Sede: {sede_clean}"), align="R")
+
+    # Título grande en blanco / marino oscuro según tipo ("CONSTANCIA DE RESERVA" o "PROFORMA COMERCIAL")
+    pdf.set_xy(15, 45)
+    pdf.set_font("helvetica", "B", 14)
+    pdf.set_text_color(13, 27, 42)
+    pdf.cell(180, 8, limpiar_mojibake(titulo_doc), align="L")
+
+    # 2. Dos tarjetas paralelas (Fondo #F4F7FA, bordes redondeados/rectangulares y cintillo superior verde)
+    card_y = 56
+    card_w = 87
+    card_h = 32
+
+    # Tarjeta Izquierda: DATOS DEL CLIENTE
+    pdf.set_fill_color(244, 247, 250)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.rect(15, card_y, card_w, card_h, style='DF')
+
+    pdf.set_fill_color(15, 81, 50) # Cintillo verde oscuro/esmeralda
+    pdf.rect(15, card_y, card_w, 7, style='F')
+    pdf.set_xy(18, card_y + 1)
+    pdf.set_font("helvetica", "B", 8)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake("DATOS DEL CLIENTE"), align="L")
+
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(50, 60, 70)
+    pdf.set_xy(18, card_y + 9)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Cliente: {cliente_clean}"), align="L")
+    pdf.set_xy(18, card_y + 15)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Sede Asignada: {sede_clean}"), align="L")
+    pdf.set_xy(18, card_y + 21)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Asesor: {vendedor_clean}"), align="L")
+
+    # Tarjeta Derecha: DETALLES DE OPERACIÓN
+    right_x = 108
+    pdf.set_fill_color(244, 247, 250)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.rect(right_x, card_y, card_w, card_h, style='DF')
+
+    pdf.set_fill_color(16, 185, 129) # Cintillo verde esmeralda
+    pdf.rect(right_x, card_y, card_w, 7, style='F')
+    pdf.set_xy(right_x + 3, card_y + 1)
+    pdf.set_font("helvetica", "B", 8)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake("DETALLES DE OPERACIÓN"), align="L")
+
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(50, 60, 70)
+    pdf.set_xy(right_x + 3, card_y + 9)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Solicitud: {titulo_doc}"), align="L")
+    pdf.set_xy(right_x + 3, card_y + 15)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Código OP: {codigo_operacion}"), align="L")
+    pdf.set_xy(right_x + 3, card_y + 21)
+    pdf.cell(card_w - 6, 5, limpiar_mojibake(f"• Fecha Emisión: {fecha_actual.split()[0]}"), align="L")
+
+    # 3. Tabla de productos (Encabezado azul marino #0D1B2A con texto blanco, bordes #CBD5E1)
+    table_y = card_y + card_h + 10
+    pdf.set_xy(15, table_y)
+
+    pdf.set_font("helvetica", "B", 9)
+    pdf.set_fill_color(13, 27, 42)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_draw_color(203, 213, 225)
+
+    col_w = [25, 90, 15, 25, 25]
+    headers = ["Código", "Producto / Componente / Servicio", "Cant.", "P. Unitario", "Subtotal"]
 
     for i, h in enumerate(headers):
         pdf.cell(col_w[i], 8, limpiar_mojibake(h), border=1, align="C", fill=True)
     pdf.ln()
 
-    # Filas de productos
-    pdf.set_font("helvetica", "", 9)
-    pdf.set_text_color(40, 40, 40)
-    pdf.set_fill_color(245, 247, 250)
+    pdf.set_font("helvetica", "", 8.5)
+    pdf.set_text_color(40, 45, 55)
 
     fill = False
     for item in items:
@@ -727,27 +810,68 @@ def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor:
         p_unit = float(item.get("precio_soles", 0.0))
         subtotal = cantidad * p_unit
 
-        pdf.cell(col_w[0], 7, codigo, border=1, align="C", fill=fill)
-        pdf.cell(col_w[1], 7, producto[:45], border=1, align="L", fill=fill)
-        pdf.cell(col_w[2], 7, str(cantidad), border=1, align="C", fill=fill)
-        pdf.cell(col_w[3], 7, f"{p_unit:.2f}", border=1, align="R", fill=fill)
-        pdf.cell(col_w[4], 7, f"{subtotal:.2f}", border=1, align="R", fill=fill)
+        pdf.set_fill_color(248, 250, 252) if fill else pdf.set_fill_color(255, 255, 255)
+        pdf.set_draw_color(203, 213, 225)
+
+        pdf.cell(col_w[0], 7, codigo, border=1, align="C", fill=True)
+        pdf.cell(col_w[1], 7, producto[:50], border=1, align="L", fill=True)
+        pdf.cell(col_w[2], 7, str(cantidad), border=1, align="C", fill=True)
+        pdf.cell(col_w[3], 7, f"{p_unit:.2f}", border=1, align="R", fill=True)
+        pdf.cell(col_w[4], 7, f"{subtotal:.2f}", border=1, align="R", fill=True)
         pdf.ln()
         fill = not fill
 
-    pdf.ln(4)
+    pdf.ln(5)
 
-    # Total general
+    # 4. Bloque de Total (Alineado a la derecha, fondo #0D1B2A, etiqueta blanca, monto en #10B981, sin IGV)
+    total_w = 80
+    total_x = 195 - total_w
+    pdf.set_x(total_x)
+
+    pdf.set_fill_color(13, 27, 42)
+    pdf.set_draw_color(16, 185, 129)
+    pdf.rect(total_x, pdf.get_y(), total_w, 10, style='DF')
+
+    pdf.set_xy(total_x + 5, pdf.get_y() + 2)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(40, 6, limpiar_mojibake("TOTAL GENERAL:"), align="L")
+
     pdf.set_font("helvetica", "B", 11)
-    pdf.set_text_color(26, 82, 118)
-    pdf.cell(135, 8, limpiar_mojibake("TOTAL GENERAL (S/):"), border=0, align="R")
-    pdf.cell(55, 8, f"S/ {float(total):.2f}", border=1, align="R", fill=True)
-    pdf.ln(15)
+    pdf.set_text_color(16, 185, 129)
+    pdf.cell(35, 6, f"S/ {float(total):.2f}", align="R")
+    pdf.ln(16)
 
-    # Pie de página
-    pdf.set_font("helvetica", "I", 8)
-    pdf.set_text_color(120, 120, 120)
-    pdf.multi_cell(0, 5, limpiar_mojibake("Rematazo.pe S.A.C. - Validador de Compatibilidad Hardware y Gestión Multisede (Arequipa, Lima, Juliaca, Tacna).\nGracias por su preferencia."))
+    # 5. Notas y Pie de página
+    pdf.set_font("helvetica", "B", 8.5)
+    pdf.set_text_color(13, 27, 42)
+    pdf.cell(0, 5, limpiar_mojibake("Condiciones Comerciales y Notas:"), align="L", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(80, 90, 100)
+    notas_texto = (
+        "• Validez de la reserva / proforma: 48 horas a partir de la emisión del presente documento.\n"
+        "• Garantía de hardware: De 1 a 3 años según fabricante (consultar políticas de garantía).\n"
+        "• Precios y stock sujetos a disponibilidad al momento de concretar la operación en caja."
+    )
+    pdf.multi_cell(180, 4.5, limpiar_mojibake(notas_texto))
+
+    footer_y = 275
+    pdf.set_fill_color(16, 185, 129)
+    pdf.rect(0, footer_y - 2, 210, 2, style='F')
+
+    pdf.set_fill_color(13, 27, 42)
+    pdf.rect(0, footer_y, 210, 22, style='F')
+
+    pdf.set_xy(10, footer_y + 4)
+    pdf.set_font("helvetica", "B", 8)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(190, 5, limpiar_mojibake("REMATAZO.PE S.A.C. - Gestión de Hardware & Armado de PCs"), align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_xy(10, footer_y + 10)
+    pdf.set_font("helvetica", "", 7.5)
+    pdf.set_text_color(180, 200, 215)
+    pdf.cell(190, 4, limpiar_mojibake("Sedes: Arequipa (Principal) | Lima | Juliaca | Tacna  |  Web: www.rematazo.pe"), align="C")
 
     return bytes(pdf.output())
 
