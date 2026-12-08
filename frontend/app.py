@@ -14,7 +14,8 @@ from backend.logica import (
     obtener_historial_movimientos,
     obtener_stock_sedes,
     obtener_alertas_reposicion,
-    sincronizar_con_web
+    sincronizar_con_web,
+    anular_movimiento
 )
 from backend.ia_asesor import recomendar_hardware
 
@@ -714,3 +715,24 @@ with tab3:
         st.info("No se registran movimientos recientes en el inventario.")
     else:
         st.dataframe(df_movs, width="stretch", hide_index=True)
+        
+        st.markdown("#### 🗑️ Anular Movimiento / Cotización")
+        opciones_mov = {}
+        for _, row in df_movs.iterrows():
+            lbl = f"ID #{row['id_movimiento']} | {row['codigo']} - {row['producto']} ({row['sede']}) - {row['tipo']} (Cant: {row['cantidad']})"
+            opciones_mov[lbl] = row['id_movimiento']
+            
+        mov_seleccionado = st.selectbox(
+            "Seleccione un movimiento para anular:",
+            options=list(opciones_mov.keys()),
+            key="select_anular_movimiento"
+        )
+        
+        if st.button("🗑️ Anular movimiento y restaurar stock", type="primary"):
+            id_a_anular = opciones_mov[mov_seleccionado]
+            exito, mensaje = anular_movimiento(id_a_anular)
+            if exito:
+                st.success(mensaje)
+                st.rerun()
+            else:
+                st.error(mensaje)
