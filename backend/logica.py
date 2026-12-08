@@ -647,4 +647,110 @@ def generar_enlace_whatsapp(
     return f"https://api.whatsapp.com/send?phone={telefono_limpio}&text={texto_codificado}"
 
 
+def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor: str, items: list, total: float) -> bytes:
+    """
+    Genera un documento PDF profesional de cotización o reserva usando fpdf2.
+    Aplica limpieza de mojibake y codificación latin-1 (replace) para evitar errores con tildes/símbolos.
+    Retorna los bytes del PDF.
+    """
+    from fpdf import FPDF
+
+    def limpiar_mojibake(texto: str) -> str:
+        if not isinstance(texto, str):
+            texto = str(texto) if texto is not None else ""
+        try:
+            texto = texto.encode("latin1").decode("utf-8")
+        except Exception:
+            pass
+        return texto.encode("latin-1", "replace").decode("latin-1")
+
+    tipo_op = limpiar_mojibake(tipo_solicitud).strip().upper()
+    if "RESERVA" in tipo_op:
+        titulo_doc = "CONSTANCIA DE RESERVA"
+    else:
+        titulo_doc = "COTIZACION DE HARDWARE"
+
+    sede_clean = limpiar_mojibake(sede)
+    cliente_clean = limpiar_mojibake(cliente)
+    vendedor_clean = limpiar_mojibake(vendedor)
+    fecha_actual = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+
+    # Encabezado Empresa
+    pdf.set_font("helvetica", "B", 16)
+    pdf.set_text_color(26, 82, 118)
+    pdf.cell(0, 8, limpiar_mojibake("REMATAZO.PE S.A.C."), align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("helvetica", "B", 12)
+    pdf.set_text_color(100, 100, 100)
+    pdf.cell(0, 6, titulo_doc, align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(5)
+
+    # Datos generales
+    pdf.set_font("helvetica", "", 10)
+    pdf.set_text_color(50, 50, 50)
+
+    pdf.cell(95, 6, limpiar_mojibake(f"Fecha: {fecha_actual}"), new_x="RIGHT", new_y="TOP")
+    pdf.cell(95, 6, limpiar_mojibake(f"Sede: {sede_clean}"), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.cell(95, 6, limpiar_mojibake(f"Cliente: {cliente_clean}"), new_x="RIGHT", new_y="TOP")
+    pdf.cell(95, 6, limpiar_mojibake(f"Asesor: {vendedor_clean}"), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(8)
+
+    # Tabla de Productos: Encabezados
+    pdf.set_font("helvetica", "B", 9)
+    pdf.set_fill_color(41, 128, 185)
+    pdf.set_text_color(255, 255, 255)
+
+    col_w = [30, 85, 20, 25, 30]
+    headers = ["Codigo", "Producto", "Cant", "P. Unit (S/)", "Subtotal (S/)"]
+
+    for i, h in enumerate(headers):
+        pdf.cell(col_w[i], 8, limpiar_mojibake(h), border=1, align="C", fill=True)
+    pdf.ln()
+
+    # Filas de productos
+    pdf.set_font("helvetica", "", 9)
+    pdf.set_text_color(40, 40, 40)
+    pdf.set_fill_color(245, 247, 250)
+
+    fill = False
+    for item in items:
+        codigo = limpiar_mojibake(item.get("codigo", "N/D"))
+        producto = limpiar_mojibake(item.get("producto", "Producto"))
+        cantidad = int(item.get("cantidad", 1))
+        p_unit = float(item.get("precio_soles", 0.0))
+        subtotal = cantidad * p_unit
+
+        pdf.cell(col_w[0], 7, codigo, border=1, align="C", fill=fill)
+        pdf.cell(col_w[1], 7, producto[:45], border=1, align="L", fill=fill)
+        pdf.cell(col_w[2], 7, str(cantidad), border=1, align="C", fill=fill)
+        pdf.cell(col_w[3], 7, f"{p_unit:.2f}", border=1, align="R", fill=fill)
+        pdf.cell(col_w[4], 7, f"{subtotal:.2f}", border=1, align="R", fill=fill)
+        pdf.ln()
+        fill = not fill
+
+    pdf.ln(4)
+
+    # Total general
+    pdf.set_font("helvetica", "B", 11)
+    pdf.set_text_color(26, 82, 118)
+    pdf.cell(135, 8, limpiar_mojibake("TOTAL GENERAL (S/):"), border=0, align="R")
+    pdf.cell(55, 8, f"S/ {float(total):.2f}", border=1, align="R", fill=True)
+    pdf.ln(15)
+
+    # Pie de página
+    pdf.set_font("helvetica", "I", 8)
+    pdf.set_text_color(120, 120, 120)
+    pdf.multi_cell(0, 5, limpiar_mojibake("Rematazo.pe S.A.C. - Validador de Compatibilidad Hardware y Gestión Multisede (Arequipa, Lima, Juliaca, Tacna).\nGracias por su preferencia."))
+
+    return bytes(pdf.output())
+
+
+
 

@@ -17,7 +17,8 @@ from backend.logica import (
     obtener_alertas_reposicion,
     sincronizar_con_web,
     anular_movimiento,
-    generar_enlace_whatsapp
+    generar_enlace_whatsapp,
+    generar_pdf_proforma
 )
 from backend.ia_asesor import recomendar_hardware
 
@@ -552,6 +553,14 @@ with tab1:
 
                     if enlace_directo:
                         st.link_button("📲 Enviar Proforma por WhatsApp", enlace_directo, type="primary", use_container_width=True)
+
+                    if st.session_state.carrito_cotizacion:
+                        tipo_solicitud = tipo_operacion
+                        sede_carrito = sede_op
+                        asesor_nombre = vendedor_nombre
+                        st.session_state["carrito"] = st.session_state.carrito_cotizacion
+                        pdf_bytes = generar_pdf_proforma(tipo_solicitud, sede_carrito, cliente_nombre, asesor_nombre, st.session_state["carrito"], total_carrito)
+                        st.download_button("📄 Descargar Proforma PDF", data=pdf_bytes, file_name=f"{tipo_solicitud.lower()}_{cliente_nombre.replace(' ', '_')}.pdf", mime="application/pdf", use_container_width=True)
 
                     if st.session_state.get("abrir_wa_auto"):
                         url_auto = st.session_state.pop("abrir_wa_auto")
