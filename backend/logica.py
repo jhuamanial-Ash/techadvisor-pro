@@ -752,5 +752,51 @@ def generar_pdf_proforma(tipo_solicitud: str, sede: str, cliente: str, vendedor:
     return bytes(pdf.output())
 
 
+CODIGOS_SUPERVISORES = {
+    "SUP-2026": "Supervisor General",
+    "SUP-AQP": "Supervisor Arequipa",
+}
+
+CODIGOS_ASESORES = {
+    "ASE-01": "Carlos Mendoza (Arequipa)",
+    "ASE-02": "Lucia Torres (Lima)",
+    "ASE-03": "Asesor Rematazo",
+}
+
+CODIGOS_PERSONAL = {
+    **{k: {"nombre": v, "rol": "supervisor"} for k, v in CODIGOS_SUPERVISORES.items()},
+    **{k: {"nombre": v, "rol": "asesor"} for k, v in CODIGOS_ASESORES.items()}
+}
+
+def validar_acceso_personal(codigo: str) -> dict:
+    """
+    Limpia espacios y mayúsculas (codigo.strip().upper()), busca en los diccionarios de personal
+    y retorna {"valido": True, "rol": "supervisor" | "asesor", "nombre": ...} o {"valido": False, "rol": None, "nombre": ""}.
+    """
+    if not codigo:
+        return {"valido": False, "rol": None, "nombre": ""}
+    
+    codigo_limpio = str(codigo).strip().upper()
+    
+    if codigo_limpio in CODIGOS_SUPERVISORES:
+        return {
+            "valido": True,
+            "rol": "supervisor",
+            "nombre": CODIGOS_SUPERVISORES[codigo_limpio]
+        }
+    elif codigo_limpio in CODIGOS_ASESORES:
+        return {
+            "valido": True,
+            "rol": "asesor",
+            "nombre": CODIGOS_ASESORES[codigo_limpio]
+        }
+        
+    return {
+        "valido": False,
+        "rol": None,
+        "nombre": ""
+    }
+
+
 
 
