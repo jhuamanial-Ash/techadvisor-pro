@@ -41,7 +41,7 @@ def recomendar_hardware(
         precio = row.get("precio_soles", 0.0)
         stock_sede = row.get("stock", row.get(sede, 0))
         inventario_texto += (
-            f"- ID: {id_p} | Código: {codigo} | Categoría: {cat} | Producto: {nombre} | "
+            f"- [SKU: {id_p}] | Código: {codigo} | Categoría: {cat} | Producto: {nombre} | "
             f"Precio: S/ {precio:.2f} | Stock en {sede}: {stock_sede} un.\n"
         )
 
@@ -52,7 +52,7 @@ def recomendar_hardware(
         "REGLA CRÍTICA 1: Debes responder a la consulta del cliente basándote EXCLUSIVAMENTE "
         "en el inventario real y auditado que se te proporciona. Prohibido inventar productos, "
         "marcas, especificaciones técnicas o precios que no aparezcan en la lista. "
-        "REGLA CRÍTICA 2: Debes incluir OBLIGATORIAMENTE el código exacto de inventario en formato REM-XXXX (por ejemplo: Código: REM-7197) para cada producto que recomiendes. "
+        "REGLA CRÍTICA 2: Debes incluir OBLIGATORIAMENTE el [SKU: ...] (ID interno) y el código exacto de inventario en formato REM-XXXX (por ejemplo: [SKU: 123] - Código: REM-7197) para cada producto que recomiendes. "
         "Todos los precios deben expresarse obligatoriamente en Soles peruanos (S/). "
         "Justifica tu recomendación de manera comercial, cordial, profesional y clara."
     )
@@ -64,7 +64,7 @@ def recomendar_hardware(
         f"Presupuesto máximo del cliente: S/ {presupuesto_soles if presupuesto_soles else 'Sin límite estricto'}\n"
         f"Consulta del cliente: \"{consulta_usuario}\"\n\n"
         f"{inventario_texto}\n\n"
-        f"Responde recomendando la mejor opción o configuración disponible en el inventario real, incluyendo obligatoriamente el código exacto de inventario en formato REM-XXXX (ej: Código: REM-7197) para cada producto recomendado:"
+        f"Responde recomendando la mejor opción o configuración disponible en el inventario real, incluyendo obligatoriamente el [SKU: ...] y el código exacto de inventario (ej: [SKU: 123] - Código: REM-7197) para cada producto recomendado:"
     )
 
     # 4. Llamar al SDK de Google Gemini
