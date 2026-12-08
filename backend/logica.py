@@ -484,3 +484,54 @@ def registrar_movimientos_lote(
     finally:
         conn.close()
 
+def anular_movimiento(id_movimiento: int) -> tuple[bool, str]:
+    """
+    Abre la conexión a data/rematazo.db con PRAGMA foreign_keys = ON; y dentro de una transacción atómica:
+    - Consulta id_producto, id_sede, tipo, cantidad en movimientos para ese id_movimiento. Si no existe, retorna (False, "Movimiento no encontrado.").
+    - Si el tipo es 'Reserva' (insensible a mayúsculas), suma la cantidad de vuelta al inventario de esa sede.
+    - Elimina la fila de movimientos.
+    - Retorna (True, mensaje_confirmacion) indicando si se restauró el stock o si solo se anuló la cotización.
+    """
+    _asegurar_db()
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON;")
+    
+    try:
+        with conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id_producto, id_sede, tipo, cantidad FROM movimientos WHERE id_movimiento = ?;",
+                (int(id_movimiento),)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return (False, "Movimiento no encontrado.")
+                
+            id_prod, id_sede, tipo_op, cantidad = row
+            
+            restaurado = False
+            if str(tipo_op).strip().lower() == 'reserva':
+                cursor.execute("""
+                UPDATE inventario_sede 
+                SET stock = stock + ? 
+                WHERE id_producto = ? AND id_sede = ?;
+                """, (cantidad, id_prod, id_sede))
+                restaurado = True
+                
+            cursor.execute(
+                "DELETE FROM movimientos WHERE id_movimiento = ?;",
+                (int(id_movimiento),)
+            )
+            
+            if restaurado:
+                msg = f"Movimiento #{id_movimiento} anulado correctamente. Se restauraron {cantidad} unidades al inventario."
+            else:
+                msg = f"Movimiento #{id_movimiento} anulado correctamente (cotización)."
+                
+        return (True, msg)
+    except Exception as e:
+        return (False, f"Error en anulación de movimiento: {e}")
+    finally:
+        conn.close()
+
+
